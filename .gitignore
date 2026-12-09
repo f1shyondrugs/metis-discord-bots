@@ -1,0 +1,21 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+logs/
+*.log
+bots/*/data/*.db
+bots/*/data/economy.json
+bots/*/data/levels.json
+bots/*/data/giveaways.json
+bots/*/data/inventory.json
+bots/*/data/effects.json
+# runtime copies of data/defaults/*.json (contain user data)
+bots/*/data/colors.json
+bots/*/data/jobs.json
+bots/*/data/invites.db
+bots/*/data/migration_state.json
+bots/*/data/migration_snapshot*.json
+previews/_tmp/
+bots/*/data/migration_last_run.txt
+*.tmp

@@ -1,0 +1,6 @@
+discord.py>=2.4
+python-dotenv
+aiohttp
+PyNaCl
+Pillow>=10
+fonttools

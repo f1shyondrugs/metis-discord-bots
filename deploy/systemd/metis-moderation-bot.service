@@ -1,0 +1,24 @@
+[Unit]
+Description=Metis Discord – Moderation bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=metisbots
+Group=metisbots
+WorkingDirectory=/opt/metis-discord-bots/bots/moderation
+ExecStart=/opt/metis-discord-bots/.venv/bin/python main.py
+Restart=on-failure
+RestartSec=15
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Runtime writes: data/, logs/ and .env (rewritten by /setup_tickets).
+ReadWritePaths=/opt/metis-discord-bots/bots/moderation/data /opt/metis-discord-bots/bots/moderation/logs -/opt/metis-discord-bots/bots/moderation/.env
+
+[Install]
+WantedBy=multi-user.target

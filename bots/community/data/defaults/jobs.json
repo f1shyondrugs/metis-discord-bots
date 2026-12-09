@@ -1,0 +1,26 @@
+{
+    "jobs": [
+        {
+            "id": "miner",
+            "name": "Miner",
+            "description": "Mine for coins every 30 minutes",
+            "pay_rate": 50,
+            "pay_interval": 30
+        },
+        {
+            "id": "farmer",
+            "name": "Farmer",
+            "description": "Farm for coins every hour",
+            "pay_rate": 120,
+            "pay_interval": 60
+        },
+        {
+            "id": "programmer",
+            "name": "Programmer",
+            "description": "Code for coins every 2 hours",
+            "pay_rate": 300,
+            "pay_interval": 120
+        }
+    ],
+    "user_jobs": {}
+}
