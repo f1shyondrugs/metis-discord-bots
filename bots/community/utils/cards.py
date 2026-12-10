@@ -1,6 +1,6 @@
 """Metis welcome + boost card renderer (Pillow).
 
-Minimal cards: flat dark background, avatar with one thin ring, three lines of text
+Minimal cards: flat dark background, avatar with one thin ring, two lines of text
 and a small wordmark. The only signature element is a subtle version of the Metis
 Computer-Use overlay edge (blurred wavy inner boundary, translucent fill and a dot
 grid inside the band). Welcome = Metis grey, boost = Discord boost pink.
@@ -47,6 +47,9 @@ RING_W = 3
 RING_GAP = 10
 TEXT_X = 460
 TEXT_MAX_W = W - TEXT_X - 120
+NAME_SIZE = 92
+META_SIZE = 32
+LINE_GAP = 16  # name descender line -> second line cap top
 
 # Computer-Use edge (subtle)
 EDGE_BAND = 18.0
@@ -59,6 +62,7 @@ DOT_R = 1.2
 FONT_FILES = {
     "sans": "Geist-Regular.ttf",
     "sans_semibold": "Geist-SemiBold.ttf",
+    "sans_bold": "Geist-Bold.ttf" if (FONTS / "Geist-Bold.ttf").exists() else "Geist-ExtraBold.ttf",
     "sans_heavy": "Geist-ExtraBold.ttf",
     "mono": "GeistMono-Medium.ttf",
 }
@@ -134,6 +138,16 @@ def fit_text(draw, text, key, max_size, min_size, max_w):
     while t and draw.textlength(t + "…", font=f) > max_w:
         t = t[:-1]
     return (t.rstrip() + "…") if t else "…", f
+
+
+def truncate_text(draw, text, fnt, max_w):
+    """Fixed size; cut the text and append an ellipsis when it is wider than max_w."""
+    if draw.textlength(text, font=fnt) <= max_w:
+        return text
+    t = text
+    while t and draw.textlength(t.rstrip() + "…", font=fnt) > max_w:
+        t = t[:-1]
+    return (t.rstrip() + "…") if t.strip() else "…"
 
 
 def draw_tracked(draw, xy, text, fnt, fill, tracking=0.0, anchor="ls"):
@@ -306,8 +320,11 @@ def computer_use_edge(size, color, phase=0.0, dot_offset=(0, 0), fill_alpha=EDGE
 
 
 # ------------------------------------------------------------------ layout
-def _content_layer(avatar, ring_color, eyebrow, eyebrow_color, name, meta, glow_color, glow_alpha=10):
-    """Transparent layer with everything except background and edge (shared grid)."""
+def _content_layer(avatar, ring_color, name, meta_runs, glow_color, glow_alpha=10):
+    """Transparent layer with everything except background and edge (shared grid).
+
+    meta_runs: list of (text, colour) drawn left to right on one baseline.
+    """
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     cy = H // 2
     acx = AVATAR_X + AVATAR_D // 2
@@ -318,19 +335,24 @@ def _content_layer(avatar, ring_color, eyebrow, eyebrow_color, name, meta, glow_
     layer.alpha_composite(avatar, (AVATAR_X, cy - AVATAR_D // 2))
 
     dr = ImageDraw.Draw(layer)
-    f_eye = font("mono", 24)
-    name_text, f_name = fit_text(dr, name, "sans_semibold", 88, 48, TEXT_MAX_W)
-    meta_text, f_meta = fit_text(dr, meta, "sans", 30, 22, TEXT_MAX_W)
-    ce, cn, cm = cap_height(f_eye), cap_height(f_name), cap_height(f_meta)
-    g1, g2 = 30, 34  # eyebrow baseline -> name cap top, name baseline -> meta cap top
-    total = ce + g1 + cn + g2 + cm
+    f_name = font_for_text("sans_bold", NAME_SIZE, name)
+    name_text = truncate_text(dr, name, f_name, TEXT_MAX_W)
+    meta_text = "".join(t for t, _ in meta_runs)
+    f_meta = font_for_text("sans", META_SIZE, meta_text)
+    # Vertical metrics come from the fonts (cap height + descent), never from the
+    # glyphs of this particular name, so names with/without descenders sit identically.
+    _, d_name = f_name.getmetrics()
+    _, d_meta = f_meta.getmetrics()
+    cn, cm = cap_height(f_name), cap_height(f_meta)
+    total = cn + d_name + LINE_GAP + cm + d_meta
     top = cy - total / 2
-    b_eye = top + ce
-    b_name = b_eye + g1 + cn
-    b_meta = b_name + g2 + cm
-    draw_tracked(dr, (TEXT_X + 2, b_eye), eyebrow, f_eye, eyebrow_color, tracking=6)
-    dr.text((TEXT_X - 2, b_name), name_text, font=f_name, fill=FG, anchor="ls")
-    dr.text((TEXT_X, b_meta), meta_text, font=f_meta, fill=MUTED, anchor="ls")
+    b_name = round(top + cn)
+    b_meta = round(b_name + d_name + LINE_GAP + cm)
+    dr.text((TEXT_X - 3, b_name), name_text, font=f_name, fill=FG, anchor="ls")
+    x = TEXT_X
+    for text, color in meta_runs:
+        dr.text((x, b_meta), text, font=f_meta, fill=color, anchor="ls")
+        x += dr.textlength(text, font=f_meta)
 
     wm = wordmark(38, alpha=0.35)
     if wm:
@@ -354,13 +376,11 @@ def _png(img):
 
 # ------------------------------------------------------------------ public API
 def render_welcome_card(avatar_bytes, display_name, member_number, inviter_name=None, server_name="Metis") -> bytes:
+    """``inviter_name`` and ``server_name`` are accepted for API compatibility; the card does not show them."""
     name = clean_name(display_name)
-    meta = f"Member #{fmt_num(member_number)}"
-    if inviter_name:
-        meta += f" · invited by {clean_name(inviter_name, 'someone')}"
     content = _content_layer(
-        avatar_disc(avatar_bytes, AVATAR_D, name), GREY,
-        f"WELCOME TO {clean_name(server_name, 'Metis').upper()}", MUTED, name, meta, (255, 255, 255),
+        avatar_disc(avatar_bytes, AVATAR_D, name), GREY, name,
+        [(f"Member #{fmt_num(member_number)}", MUTED)], (255, 255, 255),
     )
     return _png(_compose(BG_WELCOME, GREY, content, phase=0.9))
 
@@ -369,26 +389,19 @@ def render_boost_card(avatar_bytes, display_name, boost_count, tier, booster_num
                       server_name="Metis", animated=False, locked=False, seed=None, frames=20, gif_width=1000):
     """Returns (bytes, extension). Animated -> GIF (only the edge moves), else PNG.
 
-    ``since`` and ``seed`` are accepted for API compatibility; the minimal design does not show them.
+    ``boost_count``, ``tier``, ``since``, ``server_name`` and ``seed`` are accepted for API
+    compatibility; the minimal design does not show them.
     """
     name = clean_name(display_name)
-    server = clean_name(server_name, "Metis")
     if locked:
-        eyebrow = "LOCKED · BOOST TO UNLOCK"
-        meta = f"Boost {server} to get this card and the Booster role"
+        runs = [("Boost", PINK), (" to unlock your card", MUTED)]
         edge_color, ring_color, glow = LOCKED_EDGE, GREY, (255, 255, 255)
     else:
-        eyebrow = "SERVER BOOST"
-        parts = ["Thank you for boosting"]
+        runs = [("Thanks for your support!", MUTED)]
         if booster_number:
-            parts.append(f"Booster #{fmt_num(booster_number)}")
-        if boost_count:
-            parts.append(f"{fmt_num(boost_count)} boost{'' if int(boost_count) == 1 else 's'}")
-        if tier:
-            parts.append(f"Level {tier}")
-        meta = " · ".join(parts)
+            runs.append((f"  Booster #{fmt_num(booster_number)}", PINK))
         edge_color, ring_color, glow = PINK, PINK, PINK
-    content = _content_layer(avatar_disc(avatar_bytes, AVATAR_D, name), ring_color, eyebrow, PINK, name, meta, glow,
+    content = _content_layer(avatar_disc(avatar_bytes, AVATAR_D, name), ring_color, name, runs, glow,
                              glow_alpha=0 if animated else 10)
 
     if not animated:

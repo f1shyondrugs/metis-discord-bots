@@ -5,7 +5,7 @@ Web subsets (latin) were obtained via Fontsource (cdn.jsdelivr.net/fontsource).
 
 | File(s) | Family | Author | License |
 | --- | --- | --- | --- |
-| Geist-Regular.ttf, Geist-SemiBold.ttf, Geist-ExtraBold.ttf | Geist | Vercel | SIL Open Font License 1.1 |
+| Geist-Regular.ttf, Geist-SemiBold.ttf, Geist-Bold.ttf, Geist-ExtraBold.ttf | Geist | Vercel | SIL Open Font License 1.1 |
 | GeistMono-Medium.ttf | Geist Mono | Vercel | SIL Open Font License 1.1 |
 | Cinzel-Bold.ttf, Cinzel-Black.ttf | Cinzel | Natanael Gama | SIL Open Font License 1.1 |
 | CormorantGaramond-SemiBoldItalic.ttf | Cormorant Garamond | Christian Thalmann (Catharsis Fonts) | SIL Open Font License 1.1 |
