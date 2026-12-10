@@ -78,7 +78,7 @@ class Welcome(commands.Cog):
 
     @staticmethod
     def _boost_text(member: discord.abc.User) -> str:
-        return f"Thanks for boosting, {member.mention}! 💖"
+        return f"Thanks for boosting, {member.mention}! 💖 Your support means a lot."
 
     def _boost_role(self, guild: discord.Guild) -> Optional[discord.Role]:
         if self.boost_role_id:
