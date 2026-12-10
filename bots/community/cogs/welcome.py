@@ -4,7 +4,6 @@ Port of the old LOTB welcome cog onto utils.cards. Env (all optional):
   WELCOME_CHANNEL_ID   channel for welcome cards
   BOOST_CHANNEL_ID     channel for boost cards (falls back to WELCOME_CHANNEL_ID)
   BOOST_ROLE_ID        role that marks boosters (falls back to the guild's premium subscriber role)
-  BOOST_ANIMATED       "true" (default) renders an animated GIF boost card
   SERVER_DISPLAY_NAME  name printed on cards (default "Metis")
   BOOSTER_ROLE_ID      extra role granted to new boosters
   RULES_CHANNEL_ID / HELP_CHANNEL_ID  mentioned in the welcome message
@@ -63,7 +62,6 @@ class Welcome(commands.Cog):
         self.booster_role_id = _int_env("BOOSTER_ROLE_ID")
         self.rules_channel_id = _int_env("RULES_CHANNEL_ID")
         self.help_channel_id = _int_env("HELP_CHANNEL_ID")
-        self.animated = _bool_env("BOOST_ANIMATED", True)
         self.server_name = (os.getenv("SERVER_DISPLAY_NAME") or "Metis").strip() or "Metis"
         self._recent_boosts: dict = {}
 
@@ -89,8 +87,9 @@ class Welcome(commands.Cog):
             text += " " + ", ".join(hints) + "."
         return text
 
-    def _boost_text(self, member: discord.abc.User) -> str:
-        return f"💎 {member.mention} just boosted **{self.server_name}**! Welcome to the pantheon."
+    @staticmethod
+    def _boost_text(member: discord.abc.User) -> str:
+        return f"Thanks for boosting, {member.mention}! 💖"
 
     def _boost_role(self, guild: discord.Guild) -> Optional[discord.Role]:
         if self.boost_role_id:
@@ -133,7 +132,7 @@ class Welcome(commands.Cog):
         )
         return discord.File(io.BytesIO(data), filename="welcome.png")
 
-    async def _boost_file(self, member, *, animated: bool, locked: bool = False) -> discord.File:
+    async def _boost_file(self, member, *, locked: bool = False) -> discord.File:
         guild: discord.Guild = member.guild
         avatar = await _avatar_bytes(member)
         kwargs = dict(
@@ -147,14 +146,13 @@ class Welcome(commands.Cog):
             locked=locked,
         )
         limit = self._upload_limit(guild)
-        if animated:
-            try:
-                data, ext = await asyncio.to_thread(render_boost_card, animated=True, **kwargs)
-                if len(data) <= limit:
-                    return discord.File(io.BytesIO(data), filename=f"boost.{ext}")
-                logger.warning("Animated boost card too large (%d bytes), falling back to PNG", len(data))
-            except Exception:
-                logger.exception("Animated boost card failed, falling back to PNG")
+        try:
+            data, ext = await asyncio.to_thread(render_boost_card, animated=True, **kwargs)
+            if len(data) <= limit:
+                return discord.File(io.BytesIO(data), filename=f"boost.{ext}")
+            logger.warning("Animated boost card too large (%d bytes, limit %d), falling back to PNG", len(data), limit)
+        except Exception:
+            logger.warning("Animated boost card failed, falling back to PNG", exc_info=True)
         data, ext = await asyncio.to_thread(render_boost_card, animated=False, **kwargs)
         return discord.File(io.BytesIO(data), filename=f"boost.{ext}")
 
@@ -210,10 +208,10 @@ class Welcome(commands.Cog):
         channel = self._channel(member.guild, self.boost_channel_id)
         if channel is None:
             return False
-        file = await self._boost_file(member, animated=self.animated)
+        file = await self._boost_file(member)
         await channel.send(
             self._boost_text(member), file=file,
-            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            allowed_mentions=discord.AllowedMentions(users=[member], everyone=False, roles=False),
         )
         return True
 
@@ -251,18 +249,17 @@ class Welcome(commands.Cog):
     @app_commands.guild_only()
     @app_commands.default_permissions(administrator=True)
     @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(animated="Render the animated GIF version (default: BOOST_ANIMATED)")
-    async def testboost(self, interaction: discord.Interaction, animated: Optional[bool] = None):
+    async def testboost(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
         channel = self._channel(interaction.guild, self.boost_channel_id)
         if channel is None:
             await interaction.followup.send("`BOOST_CHANNEL_ID`/`WELCOME_CHANNEL_ID` is not set or not found.",
                                             ephemeral=True)
             return
-        use_anim = self.animated if animated is None else animated
-        file = await self._boost_file(interaction.user, animated=use_anim)
+        file = await self._boost_file(interaction.user)
         await channel.send(self._boost_text(interaction.user), file=file,
-                           allowed_mentions=discord.AllowedMentions.none())
+                           allowed_mentions=discord.AllowedMentions(users=[interaction.user],
+                                                                    everyone=False, roles=False))
         await interaction.followup.send(f"Test boost posted in {channel.mention}.", ephemeral=True)
 
     @app_commands.command(name="boostcard", description="Show your boost card")
@@ -274,10 +271,10 @@ class Welcome(commands.Cog):
             member = interaction.guild.get_member(member.id) or member
         boosting = getattr(member, "premium_since", None) is not None
         if boosting:
-            file = await self._boost_file(member, animated=self.animated)
+            file = await self._boost_file(member)
             await interaction.followup.send("💎 Thanks for boosting! Here's your card.", file=file, ephemeral=True)
         else:
-            file = await self._boost_file(member, animated=False, locked=True)
+            file = await self._boost_file(member, locked=True)
             await interaction.followup.send(
                 f"🔒 Your card is locked. Boost **{self.server_name}** to unlock it - "
                 f"plus your own spot in the pantheon.",

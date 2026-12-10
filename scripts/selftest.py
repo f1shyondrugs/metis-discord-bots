@@ -48,7 +48,7 @@ def make_bot():
 async def test_community(tmp):
     use_bot_dir("community")
     os.chdir(tmp)
-    os.environ.update(WELCOME_CHANNEL_ID="1", BOOST_ANIMATED="true", SERVER_DISPLAY_NAME="Metis",
+    os.environ.update(WELCOME_CHANNEL_ID="1", SERVER_DISPLAY_NAME="Metis",
                       INVITE_FAKE_DAYS="7")
     bot = make_bot()
     try:
@@ -101,6 +101,9 @@ async def test_community(tmp):
         check("render welcome card (no avatar)", png[:8] == b"\x89PNG\r\n\x1a\n", f"{len(png)} bytes")
         data, ext = await asyncio.to_thread(render_boost_card, None, "Selftest", 3, 1, locked=True)
         check("render locked boost card", ext == "png" and len(data) > 1000, f"{len(data)} bytes")
+        data, ext = await asyncio.to_thread(render_boost_card, None, "Selftest", 3, 1, booster_number=3,
+                                            animated=True, frames=4, gif_width=400)
+        check("render animated boost card", ext == "gif" and data[:3] == b"GIF", f"{len(data)} bytes")
     finally:
         for name in list(bot.extensions):
             await bot.unload_extension(name)

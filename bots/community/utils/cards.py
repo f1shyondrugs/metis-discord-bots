@@ -496,9 +496,10 @@ def render_boost_card(avatar_bytes, display_name, boost_count, tier, booster_num
         runs = [("Boost", PINK), (" to unlock your card", MUTED)]
         edge_color, ring_color, glow, pattern = LOCKED_EDGE, GREY, (255, 255, 255), GREY
     else:
-        runs = [("Thanks for your support!", MUTED)]
         if booster_number:
-            runs.append((f"  Booster #{fmt_num(booster_number)}", PINK))
+            runs = [("You\u2019re ", MUTED), (f"Booster #{fmt_num(booster_number)}", PINK)]
+        else:
+            runs = [("You\u2019re a ", MUTED), ("Booster", PINK)]
         edge_color, ring_color, glow, pattern = PINK, PINK, PINK, PINK
     content = _content_layer(avatar_disc(avatar_bytes, AVATAR_D, name), ring_color, name, runs, glow,
                              glow_alpha=0 if animated else 10)

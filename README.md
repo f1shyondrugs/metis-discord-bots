@@ -33,8 +33,8 @@ Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and e
 - **Fun & utility** – misc commands, `/help`
 - **NEW · Invite tracking** – resolves which invite (or the vanity URL) a member used, counts regular / left / fake (young accounts) / bonus invites
   - `/invites stats [user]` · `/invites leaderboard` · `/invites who <member>` · `/invites bonus <user> <amount>` (Manage Server)
-- **NEW · Metis welcome & boost cards** – rendered welcome card on join (with inviter), animated boost card on server boost
-  - `/boostcard` – your own card; non-boosters get a **locked preview**
+- **NEW · Metis welcome & boost cards** – rendered welcome card on join (with inviter), animated boost card (GIF, "You’re Booster #N") on server boost, with a thank-you ping
+  - `/boostcard` – your own card; non-boosters get an animated **locked preview**
   - `/testwelcome`, `/testboost` – admin test posts
 
 ### Moderation bot
@@ -49,13 +49,13 @@ Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and e
 
 The cards borrow the look of Metis' **Computer Use** mode: when the agent controls a screen, Metis draws a glowing, animated edge around it with its cursor. The welcome and boost cards reuse that idea – a soft light band running along the rounded card border, the Metis cursor, a dot field and the Metis wordmark – on Metis' dark neutral palette (boost cards add a pink/violet/cyan iridescence).
 
-Rendering is pure Pillow (`bots/community/utils/cards.py`), runs in `asyncio.to_thread` so the event loop never blocks, and falls back from GIF to PNG when the file exceeds the upload limit.
+Rendering is pure Pillow (`bots/community/utils/cards.py`), runs in `asyncio.to_thread` so the event loop never blocks, and boost cards are always animated GIFs and fall back to PNG only if rendering fails or the file exceeds the upload limit.
 
-| Welcome | Boost (static) |
+| Welcome | Boost (PNG fallback) |
 | :---: | :---: |
 | <img src="previews/welcome.png" width="420"> | <img src="previews/boost.png" width="420"> |
-| **Boost (animated)** | **`/boostcard` locked preview** |
-| <img src="previews/boost.gif" width="420"> | <img src="previews/boost_locked.png" width="420"> |
+| **Boost (animated GIF)** | **`/boostcard` locked preview (animated)** |
+| <img src="previews/boost.gif" width="420"> | <img src="previews/boost_locked.gif" width="420"> |
 
 Regenerate the previews with `.venv/bin/python scripts/render_previews.py`.
 
@@ -113,7 +113,6 @@ sudo /opt/metis-discord-bots/scripts/update.sh    # git pull, pip install, fix o
 | `RULES_CHANNEL_ID`, `HELP_CHANNEL_ID` | | Linked in the welcome message |
 | `BOOST_ROLE_ID` | | Role that marks boosters (default: Nitro booster role) |
 | `BOOSTER_ROLE_ID` | | Extra role granted on boost |
-| `BOOST_ANIMATED` | | `true` (default) = animated GIF boost card |
 | `SERVER_DISPLAY_NAME` | | Name printed on cards (default `Metis`) |
 | `INVITE_LOG_CHANNEL_ID` | | Join/leave invite log channel |
 | `INVITE_FAKE_DAYS` | | Accounts younger than N days count as fake (default `7`) |
