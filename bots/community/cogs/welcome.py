@@ -6,7 +6,6 @@ Port of the old LOTB welcome cog onto utils.cards. Env (all optional):
   BOOST_ROLE_ID        role that marks boosters (falls back to the guild's premium subscriber role)
   SERVER_DISPLAY_NAME  name printed on cards (default "Metis")
   BOOSTER_ROLE_ID      extra role granted to new boosters
-  RULES_CHANNEL_ID / HELP_CHANNEL_ID  mentioned in the welcome message
 """
 from __future__ import annotations
 
@@ -60,8 +59,6 @@ class Welcome(commands.Cog):
         self.boost_channel_id = _int_env("BOOST_CHANNEL_ID") or self.welcome_channel_id
         self.boost_role_id = _int_env("BOOST_ROLE_ID")
         self.booster_role_id = _int_env("BOOSTER_ROLE_ID")
-        self.rules_channel_id = _int_env("RULES_CHANNEL_ID")
-        self.help_channel_id = _int_env("HELP_CHANNEL_ID")
         self.server_name = (os.getenv("SERVER_DISPLAY_NAME") or "Metis").strip() or "Metis"
         self._recent_boosts: dict = {}
 
@@ -77,14 +74,7 @@ class Welcome(commands.Cog):
         return min(MAX_UPLOAD, limit)
 
     def _welcome_text(self, member: discord.abc.User) -> str:
-        text = f"👋 Welcome to **{self.server_name}**, {member.mention}!"
-        hints = []
-        if self.rules_channel_id:
-            hints.append(f"Start in <#{self.rules_channel_id}>")
-        if self.help_channel_id:
-            hints.append(f"questions go to <#{self.help_channel_id}>")
-        if hints:
-            text += " " + ", ".join(hints) + "."
+        return f"Welcome to {self.server_name}, {member.mention}! 👋"
         return text
 
     @staticmethod

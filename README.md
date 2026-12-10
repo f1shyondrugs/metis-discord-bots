@@ -107,7 +107,6 @@ sudo /opt/metis-discord-bots/scripts/update.sh    # git pull, pip install, fix o
 | `XP_ICON_ID`, `COIN_ICON_ID` | | Leaderboard emoji IDs |
 | `WELCOME_CHANNEL_ID` | | Channel for welcome cards (disabled if unset) |
 | `BOOST_CHANNEL_ID` | | Channel for boost cards (falls back to welcome channel) |
-| `RULES_CHANNEL_ID`, `HELP_CHANNEL_ID` | | Linked in the welcome message |
 | `BOOST_ROLE_ID` | | Role that marks boosters (default: Nitro booster role) |
 | `BOOSTER_ROLE_ID` | | Extra role granted on boost |
 | `SERVER_DISPLAY_NAME` | | Name printed on cards (default `Metis`) |
