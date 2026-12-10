@@ -40,7 +40,7 @@ Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and e
 
 - **Moderation** – ban/unban, kick, mute/unmute (timed), warn/warnings, clear, lock/unlock, say, modprofile, mod-log embeds
 - **Tickets** – button-based ticket panel with transcripts to a log channel
-- **TEMPORARY · `/migration`** – one-shot Pointer → Metis server restructure (see [Server migration](#server-migration-temporary))
+- **TEMPORARY · `/migration`** – one-shot rename-only Pointer → Metis server restructure (see [Server migration](#server-migration-temporary))
 
 ---
 
@@ -130,19 +130,19 @@ sudo /opt/metis-discord-bots/scripts/update.sh    # git pull, pip install, fix o
 
 ## Server migration (temporary)
 
-`cogs/migration.py` restructures the Metis server once (rename/reorder channels into the new categories). It only runs in the Metis guild, only for the server owner or `MIGRATION_OWNER_IDS`, and never deletes a channel that has messages.
+`cogs/migration.py` restructures the Metis server once. It is **rename-only with no archive**: every existing channel keeps its messages and is renamed, re-topiced and moved into one of five categories (START HERE, METIS, COMMUNITY, OPEN TICKETS, STAFF). The server is renamed "Metis". It only runs in guild 1355251705649958922 for the server owner or `MIGRATION_OWNER_IDS`; the server-hub guild is never touched.
+
+Only two leftover channels (forum `my-work`, announcement `events`) and two old categories (Support & Coding, Events & Engagement) are deleted, and only if they are completely empty (checked fresh via the API right before deleting). A channel with content is kept and moved to the end of COMMUNITY.
 
 1. Set `MIGRATION_ENABLED=true` in `bots/moderation/.env`, restart the moderation bot.
 2. `/migration status` – current state and last run.
-3. `/migration preview` – dry run, attaches the full change list.
+3. `/migration preview` – dry run, attaches the full change list (old → new name, category, topic).
 4. `/migration toggle` – arm apply/rollback.
-5. `/migration apply confirm:METIS` – snapshots the server, then applies (auto-disarms afterwards).
+5. `/migration apply confirm:METIS` – snapshots the server, then applies (auto-disarms after a clean run).
 
-`/migration rollback confirm:ROLLBACK` (armed) restores names, topics, positions and categories from the snapshot and removes only channels the migration created that are still empty.
+`/migration rollback confirm:ROLLBACK` (armed) restores names, topics, parents, positions, permission overwrites and the server name from the snapshot, and recreates deleted channels and categories.
 
 **Remove it afterwards:** set `MIGRATION_ENABLED=false` and `sudo systemctl restart metis-moderation-bot` – the cog and its commands are gone.
-
----
 
 ## License
 

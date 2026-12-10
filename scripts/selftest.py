@@ -124,11 +124,17 @@ async def test_moderation(tmp):
         check("every channel targets a planned category",
               all(c["category"] in m.PLAN["categories"] for c in m.PLAN["channels"].values()))
         check("server-hub untouched", 1569528390547935239 not in ids and 1569528390547935239 in m.UNTOUCHED_IDS)
-        check("Events category not in PLAN", m.EVENTS_CATEGORY_ID not in ids)
         check("PLAN refuses other guilds (guild id)", m.PLAN["guild_id"] == 1355251705649958922)
-        check("6 categories / 31 channels / 2 new",
-              (len(m.PLAN["categories"]), len(m.PLAN["channels"]),
-               sum(isinstance(k, str) for k in m.PLAN["channels"])) == (6, 31, 2))
+        check("5 categories / 27 channels", (len(m.PLAN["categories"]), len(m.PLAN["channels"])) == (5, 27),
+              f"{len(m.PLAN['categories'])}/{len(m.PLAN['channels'])}")
+        check("no new channels (rename-only)", not any(isinstance(k, str) for k in m.PLAN["channels"]))
+        names_all = [str(c.get("name", "")) for c in m.PLAN["channels"].values()] + \
+                    [str(n if isinstance(n, str) else n.get("name", "")) for n in m.PLAN["categories"].values()]
+        check("no archive category/channel", not any("archive" in n.lower() for n in names_all))
+        check("deletions only for 2 channels + 2 categories",
+              set(m.PLAN["delete_channels"]) == {1409973661422583849, 1355258423003844658}
+              and set(m.PLAN["delete_categories"]) == {1355256745450274938, 1355258297300549753},
+              f"{m.PLAN['delete_channels']} {m.PLAN['delete_categories']}")
         cats, chans = m.ordered_layout()
         check("layout order starts with START HERE / github voice",
               cats[0] == 1355251706316722286 and chans[0] == 1363618691127840899)

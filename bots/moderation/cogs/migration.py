@@ -1,24 +1,24 @@
-"""TEMPORARY: one-shot Pointer -> Metis restructure of the community server.
+"""TEMPORARY /migration cog: rename-only restructuring of the Metis server.
 
-This cog renames, moves and re-topics the existing channels of guild
-1355251705649958922 into the Metis layout, creates a few new forums, locks the
-old Pointer channels into a read-only archive and renames the server to "Metis".
-It never deletes a channel that contains messages (only the then-empty Events
-category is deleted, and it is snapshotted so rollback can recreate it).
+Every existing channel/category is RENAMED (so all messages are kept), given a new topic where
+planned, and moved into the new category layout. Nothing is created and nothing is archived.
+Only the two leftover channels (forum 📜-my-work, announcement 🏆-events) and the two leftover
+categories (🚀 Support & Coding, 🏆 Events & Engagement) are deleted - and only if they are empty
+(fresh API check right before deleting). A non-empty leftover channel is kept and moved to the end
+of COMMUNITY.
 
 Safety:
-  * Only loaded when MIGRATION_ENABLED=true (bots/moderation/main.py).
-  * Only the guild owner or users in MIGRATION_OWNER_IDS may use /migration.
-  * /migration toggle must arm it first; apply needs confirm="METIS",
-    rollback needs confirm="ROLLBACK". It disarms itself after a clean apply.
-  * A full snapshot is written to data/migration_snapshot_<ts>.json and
-    data/migration_snapshot_latest.json before anything changes.
+  * Loaded only when MIGRATION_ENABLED=true; usable only by MIGRATION_OWNER_IDS.
+  * `/migration toggle` arms it; `/migration apply confirm:METIS` / `rollback confirm:ROLLBACK`.
+  * A snapshot (names, topics, parents, positions, overwrites, server name, deleted items) is
+    written before anything changes; `/migration rollback` restores it.
+  * Each channel is edited at most once per run (name + topic in ONE call) because of Discord's
+    2-renames-per-10-minutes limit; positions/parents go out as one bulk update.
+  * Only guild 1355251705649958922 is touched; the server-hub guild is never.
 
-Remove it when done: set MIGRATION_ENABLED=false in bots/moderation/.env and
-restart the moderation bot (the /migration commands disappear on the next sync).
-Channel renames are rate limited by Discord to 2 per channel per 10 minutes,
-so this cog makes exactly one name/topic edit per channel.
+Remove after use: set MIGRATION_ENABLED=false in bots/moderation/.env and restart the moderation bot.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -34,8 +34,8 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-logger = logging.getLogger("metis_bot.migration")
 
+logger = logging.getLogger("metis_bot.migration")
 REASON = "Metis migration"
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 STATE_FILE = DATA_DIR / "migration_state.json"
@@ -43,92 +43,88 @@ LATEST_SNAPSHOT = DATA_DIR / "migration_snapshot_latest.json"
 LAST_RUN_FILE = DATA_DIR / "migration_last_run.txt"
 
 GUILD_ID = 1355251705649958922
-EVENTS_CATEGORY_ID = 1355258297300549753
-ARCHIVE_CATEGORY_ID = 1355256745450274938
 UNTOUCHED_IDS = {1569528390547935239}  # server-hub
-ARCHIVE_DENY = ("send_messages", "send_messages_in_threads", "create_public_threads",
-                "create_private_threads", "add_reactions")
+
+C_START, C_METIS, C_COMM, C_TICKETS, C_STAFF = (
+    1355251706316722286, 1355254810303266991, 1355257843493634068, 1361466816513183985, 1355255635826049134)
+OLD_SUPPORT_CATEGORY_ID = 1355256745450274938   # "🚀 Support & Coding"
+OLD_EVENTS_CATEGORY_ID = 1355258297300549753    # "🏆 Events & Engagement"
+MYWORK_FORUM_ID = 1409973661422583849           # forum 📜-my-work
+EVENTS_CHANNEL_ID = 1355258423003844658         # announcement 🏆-events
+
+
+def _c(kind, name, cat, pos, topic=None):
+    spec = {"kind": kind, "name": name, "category": cat, "position": pos}
+    if topic is not None:
+        spec["topic"] = topic
+    return spec
+
 
 # --------------------------------------------------------------------------- PLAN
-# Categories keyed by ID; channels keyed by ID (existing) or "new:<key>" (created).
-# "position" of a channel is its order inside its category.
+# Every entry is an EXISTING channel/category that gets renamed. "position" of a channel is its
+# order inside its category.
 PLAN = {
     "guild_id": GUILD_ID,
     "name": "Metis",
     "categories": {
-        1355251706316722286: {"name": "👋 START HERE", "position": 0},
-        1355254810303266991: {"name": "🤖 METIS", "position": 1},
-        1355257843493634068: {"name": "🌍 COMMUNITY", "position": 2},
-        1361466816513183985: {"name": "🎫 OPEN TICKETS", "position": 3},
-        1355255635826049134: {"name": "🛠 STAFF", "position": 4},
-        ARCHIVE_CATEGORY_ID: {"name": "📦 POINTER ARCHIVE", "position": 5},
+        C_START: {"name": "👋 START HERE", "position": 0},
+        C_METIS: {"name": "🤖 METIS", "position": 1},
+        C_COMM: {"name": "🌍 COMMUNITY", "position": 2},
+        C_TICKETS: {"name": "🎫 OPEN TICKETS", "position": 3},
+        C_STAFF: {"name": "🛠 STAFF", "position": 4},
     },
     "channels": {
         # START HERE
-        1363618691127840899: {"kind": "voice", "name": "🔗 github.com/f1shyondrugs/metis",
-                              "category": 1355251706316722286, "position": 0},
-        1355253254405099671: {"kind": "text", "name": "📖-rules", "category": 1355251706316722286, "position": 1},
-        1355256119508865106: {"kind": "text", "name": "📢-announcements", "category": 1355251706316722286,
-                              "position": 2, "topic": "News, releases and events around Metis"},
-        1399138423339487284: {"kind": "text", "name": "🔔-changelog", "category": 1355251706316722286,
-                              "position": 3, "topic": "Automatic release & commit feed of Metis"},
-        1361776606200336555: {"kind": "text", "name": "🎁-giveaways", "category": 1355251706316722286,
-                              "position": 4},
+        1363618691127840899: _c("voice", "🔗 github.com/f1shyondrugs/metis", C_START, 0),
+        1355253254405099671: _c("text", "📖-rules", C_START, 1, "Read before posting."),
+        1355256119508865106: _c("text", "📢-announcements", C_START, 2,
+                                "News, releases and events around Metis."),
+        1399138423339487284: _c("text", "🔔-changelog", C_START, 3, "Automatic release & commit feed of Metis."),
+        1355294905098043482: _c("text", "🗺️-roadmap", C_START, 4,
+                                "What's coming next for Metis – previews and plans."),
+        1355254647996284949: _c("text", "📊-polls", C_START, 5, "Vote on what Metis should do next."),
+        1361776606200336555: _c("text", "🎁-giveaways", C_START, 6, "Giveaways for the Metis community."),
         # METIS
-        1355257698488156350: {"kind": "forum", "name": "❓-help", "category": 1355254810303266991, "position": 0,
-                              "topic": "Setup or usage question? Include Metis version, OS, model/provider, "
-                                       "the error and what you tried."},
-        "new:bug-reports": {"kind": "forum", "name": "🐞-bug-reports", "category": 1355254810303266991,
-                            "position": 1,
-                            "topic": "1. What happened 2. Steps to reproduce 3. Metis version, OS, "
-                                     "provider/model 4. Logs or screenshots"},
-        1355256430558576641: {"kind": "text", "name": "💡-ideas", "category": 1355254810303266991, "position": 2,
-                              "topic": "Feature ideas for Metis – explain the problem it solves. Search first."},
-        "new:skills-and-mcp": {"kind": "forum", "name": "🧩-skills-and-mcp", "category": 1355254810303266991,
-                               "position": 3,
-                               "topic": "Share skills, MCP servers, automations and workflows you built for Metis."},
-        1399207269647782011: {"kind": "text", "name": "🧠-models", "category": 1355254810303266991, "position": 4,
-                              "topic": "Models, providers, local LLMs and benchmarks."},
-        1409973661422583849: {"kind": "text", "name": "🚀-showcase", "category": 1355254810303266991,
-                              "position": 5, "topic": "Show what you built with Metis."},
-        1361465350423707698: {"kind": "text", "name": "🎫-support-ticket", "category": 1355254810303266991,
-                              "position": 6},
+        1355257698488156350: _c("forum", "❓-help", C_METIS, 0,
+                                "Setup or usage question? Include Metis version, OS, model/provider, "
+                                "the error and what you tried."),
+        1355256026189926470: _c("forum", "🐞-bug-reports", C_METIS, 1,
+                                "1. What happened 2. Steps to reproduce 3. Metis version, OS, "
+                                "provider/model 4. Logs or screenshots"),
+        1355256430558576641: _c("forum", "💡-ideas", C_METIS, 2,
+                                "Feature ideas for Metis – explain the problem it solves. Search first."),
+        1355256615573655572: _c("forum", "🧩-skills-and-mcp", C_METIS, 3,
+                                "Share skills, MCP servers, automations and workflows you built for Metis."),
+        1399207269647782011: _c("text", "🧠-models", C_METIS, 4, "Models, providers, local LLMs and benchmarks."),
+        1399524911026016316: _c("forum", "🚀-showcase", C_METIS, 5, "Show what you built with Metis."),
+        1361465350423707698: _c("text", "🎫-support-ticket", C_METIS, 6, "Open a private ticket with the team."),
         # COMMUNITY
-        1355254327572435184: {"kind": "text", "name": "💭-general", "category": 1355257843493634068, "position": 0},
-        1355256996915314769: {"kind": "text", "name": "💻-dev-talk", "category": 1355257843493634068,
-                              "position": 1, "topic": "Coding, tooling and dev chat."},
-        1355258623949017309: {"kind": "text", "name": "🎭-off-topic", "category": 1355257843493634068,
-                              "position": 2},
-        1355257976910516366: {"kind": "text", "name": "😂-memes", "category": 1355257843493634068, "position": 3},
-        1361479442194763776: {"kind": "text", "name": "🤖-bot-commands", "category": 1355257843493634068,
-                              "position": 4},
-        1355258086255759673: {"kind": "voice", "name": "🔊 Lounge", "category": 1355257843493634068, "position": 5},
-        1355258532039102545: {"kind": "stage", "name": "🎙 Office Hours", "category": 1355257843493634068,
-                              "position": 6},
-        # STAFF
-        1355255729216422140: {"kind": "text", "name": "🔒-staff-notes", "category": 1355255635826049134,
-                              "position": 0},
-        1356317489763717245: {"kind": "text", "name": "💬-team-chat", "category": 1355255635826049134,
-                              "position": 1},
-        1361467352075473098: {"kind": "text", "name": "🧾-logs", "category": 1355255635826049134, "position": 2},
-        1361468095952195604: {"kind": "text", "name": "🧾-ticket-transcripts", "category": 1355255635826049134,
-                              "position": 3},
-        1355888708968255548: {"kind": "text", "name": "🤖-bot-testing", "category": 1355255635826049134,
-                              "position": 4},
-        1356317506544996485: {"kind": "text", "name": "🗑️-trash", "category": 1355255635826049134, "position": 5},
-        # POINTER ARCHIVE (permissions synced to the category)
-        1355256026189926470: {"kind": "text", "name": "📦-pointer-bug-reports", "category": ARCHIVE_CATEGORY_ID,
-                              "position": 0},
-        1355256615573655572: {"kind": "text", "name": "📦-pointer-themes", "category": ARCHIVE_CATEGORY_ID,
-                              "position": 1},
-        1355254647996284949: {"kind": "text", "name": "📦-pointer-polls", "category": ARCHIVE_CATEGORY_ID,
-                              "position": 2},
-        1355294905098043482: {"kind": "text", "name": "📦-pointer-sneak-peeks", "category": ARCHIVE_CATEGORY_ID,
-                              "position": 3},
-        1399524911026016316: {"kind": "text", "name": "📦-pointer-self-promo", "category": ARCHIVE_CATEGORY_ID,
-                              "position": 4},
-        1355258423003844658: {"kind": "text", "name": "📦-pointer-events", "category": ARCHIVE_CATEGORY_ID,
-                              "position": 5},
+        1355254327572435184: _c("text", "💭-general", C_COMM, 0, "Talk about anything – Metis or not."),
+        1355256996915314769: _c("text", "💻-dev-talk", C_COMM, 1, "Coding, tooling and dev chat."),
+        1355258623949017309: _c("text", "🎭-off-topic", C_COMM, 2, "Everything else."),
+        1355257976910516366: _c("text", "😂-memes", C_COMM, 3, "Memes only. Keep it SFW."),
+        1361479442194763776: _c("text", "🤖-bot-commands", C_COMM, 4, "Use bot commands here."),
+        1355258086255759673: _c("voice", "🔊 Lounge", C_COMM, 5),
+        1355258532039102545: _c("stage", "🎙 Office Hours", C_COMM, 6),
+        # STAFF (no topic changes)
+        1355255729216422140: _c("text", "🔒-staff-notes", C_STAFF, 0),
+        1356317489763717245: _c("text", "💬-team-chat", C_STAFF, 1),
+        1361467352075473098: _c("text", "🧾-logs", C_STAFF, 2),
+        1361468095952195604: _c("text", "🧾-ticket-transcripts", C_STAFF, 3),
+        1355888708968255548: _c("text", "🤖-bot-testing", C_STAFF, 4),
+        1356317506544996485: _c("text", "🗑️-trash", C_STAFF, 5),
+    },
+    # Deleted ONLY if empty (no messages, no threads incl. archived; fresh API check right before
+    # deleting). If not empty they are kept and moved to the end of "fallback_category".
+    "delete_channels": {
+        MYWORK_FORUM_ID: {"kind": "forum", "label": "📜-my-work"},
+        EVENTS_CHANNEL_ID: {"kind": "text", "label": "🏆-events"},
+    },
+    "fallback_category": C_COMM,
+    # Deleted ONLY if they have zero channels left (fresh fetch after the moves/deletions).
+    "delete_categories": {
+        OLD_SUPPORT_CATEGORY_ID: {"label": "🚀 Support & Coding"},
+        OLD_EVENTS_CATEGORY_ID: {"label": "🏆 Events & Engagement"},
     },
 }
 
@@ -173,37 +169,135 @@ def ordered_layout() -> Tuple[List[int], List[object]]:
         chans.extend(members)
     return cats, chans
 
-
 def validate_plan() -> List[str]:
     """Static PLAN checks (also used by scripts/selftest.py). Returns a list of problems."""
     problems = []
     cat_ids = list(PLAN["categories"])
     chan_ids = list(PLAN["channels"])
-    all_ids = cat_ids + chan_ids
+    del_chans = list(PLAN["delete_channels"])
+    del_cats = list(PLAN["delete_categories"])
+    all_ids = cat_ids + chan_ids + del_chans + del_cats
     if len(all_ids) != len(set(all_ids)):
         problems.append("duplicate IDs in PLAN")
     if sorted(c["position"] for c in PLAN["categories"].values()) != list(range(len(cat_ids))):
         problems.append("category positions are not 0..n-1")
     for key, spec in PLAN["channels"].items():
+        if not isinstance(key, int):
+            problems.append(f"{key}: channel keys must be existing IDs (rename-only, no creation)")
         if spec["category"] not in PLAN["categories"]:
             problems.append(f"{key}: target category {spec['category']} not in PLAN")
         if spec["kind"] not in _KIND_TYPES or spec["kind"] == "category":
             problems.append(f"{key}: bad kind {spec['kind']}")
         if "topic" in spec and spec["kind"] not in ("text", "forum"):
             problems.append(f"{key}: topic on a {spec['kind']} channel")
-        if isinstance(key, str) and not key.startswith("new:"):
-            problems.append(f"{key}: string keys must start with 'new:'")
     for cat in PLAN["categories"]:
         positions = sorted(v["position"] for v in PLAN["channels"].values() if v["category"] == cat)
         if positions != list(range(len(positions))):
             problems.append(f"category {cat}: channel positions are not 0..n-1")
-    for uid in UNTOUCHED_IDS | {EVENTS_CATEGORY_ID}:
+    for uid in UNTOUCHED_IDS:
         if uid in all_ids:
             problems.append(f"{uid} must not be in PLAN")
-    if ARCHIVE_CATEGORY_ID not in PLAN["categories"]:
-        problems.append("archive category missing")
+    if PLAN["fallback_category"] not in PLAN["categories"]:
+        problems.append("fallback category not in PLAN")
+    if set(del_chans) != {MYWORK_FORUM_ID, EVENTS_CHANNEL_ID}:
+        problems.append("delete_channels must be exactly my-work and events")
+    if set(del_cats) != {OLD_SUPPORT_CATEGORY_ID, OLD_EVENTS_CATEGORY_ID}:
+        problems.append("delete_categories must be exactly the two old categories")
+    names = [PLAN["name"]] + [c["name"] for c in PLAN["categories"].values()] \
+        + [c["name"] for c in PLAN["channels"].values()]
+    if any("archive" in n.lower() for n in names):
+        problems.append("archive names are not allowed")
     return problems
 
+def _short(text: Optional[str], n: int = 48) -> str:
+    if text is None or text == "":
+        return "(none)"
+    text = " ".join(str(text).split())
+    return repr(text if len(text) <= n else text[: n - 1] + "…")
+
+
+def render_preview(guild: Optional[discord.Guild] = None) -> Tuple[List[str], List[str]]:
+    """Planned changes as text lines + warnings. With guild=None it renders offline from PLAN only
+    (old values shown as '?'); with a guild it compares against the live channels."""
+    lines: List[str] = []
+    warnings: List[str] = []
+    live = guild is not None
+    if live and guild.me is not None:
+        for p in ("manage_channels", "manage_guild", "manage_roles"):
+            if not getattr(guild.me.guild_permissions, p):
+                warnings.append(f"Bot lacks the '{p}' permission.")
+    lines.append(f"Server name: {guild.name!r} -> {PLAN['name']!r}" if live else f"Server name: ? -> {PLAN['name']!r}")
+    lines.append("")
+    cats, chans = ordered_layout()
+    for cat_id in cats:
+        spec = PLAN["categories"][cat_id]
+        cat = guild.get_channel(cat_id) if live else None
+        if live and cat is None:
+            warnings.append(f"Category {cat_id} ({spec['name']}) not found.")
+            lines.append(f"[cat {spec['position']}] {cat_id}: MISSING -> {spec['name']!r}")
+            continue
+        if live and not isinstance(cat, discord.CategoryChannel):
+            warnings.append(f"{cat_id} is a {cat.type}, expected a category.")
+        old_cat = repr(cat.name) if live else "'?'"
+        lines.append(f"[cat {spec['position']}] {old_cat} -> {spec['name']!r}  ({cat_id})")
+        for key in [k for k in chans if PLAN["channels"][k]["category"] == cat_id]:
+            cs = PLAN["channels"][key]
+            ch = guild.get_channel(key) if live else None
+            if live and ch is None:
+                warnings.append(f"Channel {key} ({cs['name']}) not found – will be skipped.")
+                lines.append(f"    [{cs['position']}] {key}: MISSING -> {cs['name']!r}")
+                continue
+            if live and ch.type not in _KIND_TYPES[cs["kind"]]:
+                warnings.append(f"{key} {ch.name!r} is {ch.type}, PLAN expects {cs['kind']}.")
+            old_name = ch.name if live else "?"
+            move = ""
+            if live:
+                if ch.category_id != cat_id:
+                    old_cat_name = ch.category.name if ch.category else "(none)"
+                    move = f" | move: {old_cat_name!r} -> {spec['name']!r}"
+            else:
+                move = f" | category: {spec['name']!r}"
+            topic = ""
+            if "topic" in cs:
+                if live:
+                    old_topic = getattr(ch, "topic", None)
+                    if old_topic != cs["topic"]:
+                        topic = f" | topic: {_short(old_topic)} -> {_short(cs['topic'])}"
+                else:
+                    topic = f" | topic: ? -> {_short(cs['topic'])}"
+            lines.append(f"    [{cs['position']}] {cs['kind']} {old_name!r} -> {cs['name']!r}{move}{topic}")
+    lines.append("")
+    lines.append("Deletions (never any channel with content):")
+    for cid, d in PLAN["delete_channels"].items():
+        state = ""
+        if live:
+            ch = guild.get_channel(cid)
+            state = "  [NOT FOUND – nothing to do]" if ch is None else f"  [currently {ch.name!r}, {ch.type}]"
+            if ch is None:
+                warnings.append(f"Deletable channel {cid} ({d['label']}) not found.")
+        lines.append(f"  - {d['label']} ({cid}): delete ONLY IF EMPTY (no messages, no threads incl. archived; "
+                     f"fresh check right before deleting); otherwise keep it and move it to the end of "
+                     f"{PLAN['categories'][PLAN['fallback_category']]['name']!r}{state}")
+    for cid, d in PLAN["delete_categories"].items():
+        state = ""
+        if live:
+            cat = guild.get_channel(cid)
+            state = "  [NOT FOUND]" if cat is None else f"  [currently {len(cat.channels)} channel(s)]"
+        lines.append(f"  - category {d['label']} ({cid}): delete ONLY IF it has zero channels left "
+                     f"(fresh fetch after the moves){state}")
+    if live:
+        planned = set(PLAN["categories"]) | set(PLAN["channels"]) | set(PLAN["delete_channels"]) \
+            | set(PLAN["delete_categories"])
+        others = [c for c in guild.channels if c.id not in planned]
+        for oc in (c for c in others if c.category_id in PLAN["delete_categories"]):
+            warnings.append(f"Unplanned channel {oc.name!r} ({oc.id}) sits in a category to delete; "
+                            "that category will be kept.")
+        if others:
+            lines.append("")
+            lines.append("Untouched (not in PLAN):")
+            for c in sorted(others, key=lambda c: (c.position, c.id)):
+                lines.append(f"    = {c.name!r} ({c.id}, {c.type})")
+    return lines, warnings
 
 def _snapshot_channel(ch) -> dict:
     overwrites = {}
@@ -315,7 +409,6 @@ class Checklist:
         except Exception:
             logger.exception("Could not write %s", LAST_RUN_FILE)
 
-
 class Migration(commands.Cog):
     """Temporary Pointer -> Metis server migration."""
 
@@ -370,83 +463,12 @@ class Migration(commands.Cog):
         logger.error("Migration command error", exc_info=error)
         await self._reply(interaction, f"Error: `{type(error).__name__}` – see the bot log.")
 
-    # ------------------------------------------------------------- analysis
-    def _analyse(self, guild: discord.Guild) -> Tuple[List[str], List[str]]:
-        """Dry-run lines and warnings."""
-        lines: List[str] = []
-        warnings: List[str] = []
-        me = guild.me
-        if me is not None:
-            perms = me.guild_permissions
-            for p in ("manage_channels", "manage_guild", "manage_roles"):
-                if not getattr(perms, p):
-                    warnings.append(f"Bot lacks the '{p}' permission.")
-        if "COMMUNITY" not in guild.features:
-            warnings.append("Server is not a Community server: new forums will be created as text channels.")
-        lines.append(f"Server name: {guild.name!r} -> {PLAN['name']!r}")
-        lines.append("")
-        cats, chans = ordered_layout()
-        for cat_id in cats:
-            spec = PLAN["categories"][cat_id]
-            cat = guild.get_channel(cat_id)
-            if cat is None:
-                warnings.append(f"Category {cat_id} ({spec['name']}) not found.")
-                lines.append(f"[cat] {cat_id}: MISSING -> {spec['name']!r} @ {spec['position']}")
-                continue
-            if not isinstance(cat, discord.CategoryChannel):
-                warnings.append(f"{cat_id} is a {cat.type}, expected a category.")
-            lines.append(f"[cat] {cat.name!r} -> {spec['name']!r} @ {spec['position']}"
-                         + ("  (archive: @everyone read-only)" if cat_id == ARCHIVE_CATEGORY_ID else ""))
-            for key in [k for k in chans if PLAN["channels"][k]["category"] == cat_id]:
-                cs = PLAN["channels"][key]
-                if isinstance(key, str):
-                    existing = discord.utils.get(cat.channels, name=cs["name"])
-                    action = "REUSE existing" if existing else "CREATE"
-                    lines.append(f"    + {action} {cs['kind']} {cs['name']!r} @ {cs['position']}")
-                    continue
-                ch = guild.get_channel(key)
-                if ch is None:
-                    warnings.append(f"Channel {key} ({cs['name']}) not found – will be skipped.")
-                    lines.append(f"    ! {key}: MISSING")
-                    continue
-                if ch.type not in _KIND_TYPES[cs["kind"]]:
-                    warnings.append(f"{key} {ch.name!r} is {ch.type}, PLAN expects {cs['kind']}.")
-                old_parent = ch.category.name if ch.category else "(none)"
-                change = []
-                if ch.name != cs["name"]:
-                    change.append(f"name {ch.name!r} -> {cs['name']!r}")
-                if "topic" in cs and getattr(ch, "topic", None) != cs["topic"]:
-                    change.append("topic")
-                if ch.category_id != cat_id:
-                    change.append(f"move from {old_parent!r}")
-                lines.append(f"    - {cs['name']!r} @ {cs['position']}: " + (", ".join(change) or "position only"))
-        lines.append("")
-        events = guild.get_channel(EVENTS_CATEGORY_ID)
-        if events is not None:
-            leftovers = [c for c in events.channels if c.id not in PLAN["channels"]]
-            if leftovers:
-                warnings.append("Events category keeps unplanned channels and will NOT be deleted: "
-                                + ", ".join(f"{c.name} ({c.id})" for c in leftovers))
-                lines.append("[cat] Events: kept (not empty after migration)")
-            else:
-                lines.append("[cat] Events: deleted after the move (snapshotted for rollback)")
-        else:
-            lines.append("[cat] Events: not found (nothing to delete)")
-        planned = set(PLAN["categories"]) | {k for k in PLAN["channels"] if isinstance(k, int)}
-        others = [c for c in guild.channels if c.id not in planned and c.id != EVENTS_CATEGORY_ID]
-        if others:
-            lines.append("")
-            lines.append("Untouched (not in PLAN):")
-            for c in sorted(others, key=lambda c: (c.position, c.id)):
-                lines.append(f"    = {c.name!r} ({c.id}, {c.type})")
-        return lines, warnings
-
     # -------------------------------------------------------------- commands
     @migration_group.command(name="status", description="Show migration state")
     async def status(self, interaction: discord.Interaction):
         state = self._load_state()
         snap = "yes" if LATEST_SNAPSHOT.exists() else "no"
-        _, warnings = self._analyse(interaction.guild)
+        _, warnings = render_preview(interaction.guild)
         msg = (f"**Migration** – {'🟢 ARMED' if state.get('armed') else '⚪ disarmed'}\n"
                f"Current server name: **{interaction.guild.name}** → **{PLAN['name']}**\n"
                f"Snapshot on disk: {snap}\n"
@@ -465,7 +487,7 @@ class Migration(commands.Cog):
 
     @migration_group.command(name="preview", description="Dry run: show what apply would change")
     async def preview(self, interaction: discord.Interaction):
-        lines, warnings = self._analyse(interaction.guild)
+        lines, warnings = render_preview(interaction.guild)
         body = "\n".join(lines)
         if warnings:
             body = "WARNINGS:\n" + "\n".join(f"- {w}" for w in warnings) + "\n\n" + body
@@ -530,11 +552,10 @@ class Migration(commands.Cog):
         except discord.HTTPException as e:
             logger.warning("Final summary could not be sent (%s); see %s", e, LAST_RUN_FILE)
 
-    # ----------------------------------------------------------------- apply
     async def _apply(self, interaction: discord.Interaction) -> Checklist:
         guild = interaction.guild
-        steps = ["Snapshot", "Create new channels", "Rename / topics", "Positions & categories",
-                 "Archive permissions", "Server name", "Remove empty Events category"]
+        steps = ["Snapshot", "Rename / topics", "Positions & categories", "Server name",
+                 "Delete leftovers (only if empty)"]
         cl = Checklist(interaction, "Metis migration", steps)
         await cl.update()
         http = guild._state.http
@@ -544,15 +565,16 @@ class Migration(commands.Cog):
         step = steps[0]
         await cl.update(step, "🔄")
         ts = _now_ts()
-        touched = list(PLAN["categories"]) + [k for k in PLAN["channels"] if isinstance(k, int)] + [EVENTS_CATEGORY_ID]
+        touched = list(PLAN["categories"]) + list(PLAN["channels"]) \
+            + list(PLAN["delete_channels"]) + list(PLAN["delete_categories"])
         snapshot = {"timestamp": ts, "guild_id": guild.id, "guild_name": guild.name,
-                    "channels": {}, "created": {}, "events_deleted": False}
+                    "channels": {}, "deleted": []}
         for cid in touched:
             ch = guild.get_channel(cid)
             if ch is not None:
                 snapshot["channels"][str(cid)] = _snapshot_channel(ch)
         # Re-run after a partial apply: keep the ORIGINAL pre-migration state and the list of
-        # channels we created, otherwise rollback would restore a half-migrated layout.
+        # deleted items, otherwise rollback would restore a half-migrated layout.
         try:
             prior = json.loads(LATEST_SNAPSHOT.read_text(encoding="utf-8")) if LATEST_SNAPSHOT.exists() else None
         except Exception:
@@ -561,8 +583,7 @@ class Migration(commands.Cog):
             snapshot["base_timestamp"] = prior.get("base_timestamp") or prior.get("timestamp")
             snapshot["guild_name"] = prior.get("guild_name") or snapshot["guild_name"]
             snapshot["channels"].update(prior.get("channels") or {})
-            snapshot["created"].update(prior.get("created") or {})
-            snapshot["events_deleted"] = bool(prior.get("events_deleted"))
+            snapshot["deleted"] = list(prior.get("deleted") or [])
         snap_path = DATA_DIR / f"migration_snapshot_{ts}.json"
         try:
             _write_json(snap_path, snapshot)
@@ -581,44 +602,12 @@ class Migration(commands.Cog):
 
         await cl.update(step, "✅", f"{len(snapshot['channels'])} items → `{snap_path.name}`")
 
-        # 2. Create new channels ----------------------------------------------
+        # 2. One name+topic edit per channel ----------------------------------
         step = steps[1]
-        await cl.update(step, "🔄")
-        created_ids: Dict[str, int] = {}
-        community = "COMMUNITY" in guild.features
-        for key in [k for k in chans if isinstance(k, str)]:
-            spec = PLAN["channels"][key]
-            category = guild.get_channel(spec["category"])
-            if not isinstance(category, discord.CategoryChannel):
-                cl.error(f"{spec['name']}: target category {spec['category']} missing – not created")
-                continue
-            existing = discord.utils.get(category.channels, name=spec["name"])
-            if existing is not None:
-                created_ids[key] = existing.id  # idempotent re-run; not marked as created
-                continue
-            try:
-                if spec["kind"] == "forum" and community:
-                    ch = await guild.create_forum(spec["name"], topic=spec.get("topic"), category=category,
-                                                  reason=REASON)
-                else:
-                    if spec["kind"] == "forum":
-                        cl.error(f"{spec['name']}: no COMMUNITY feature, created as text channel")
-                    ch = await guild.create_text_channel(spec["name"], topic=spec.get("topic"), category=category,
-                                                         reason=REASON)
-                created_ids[key] = ch.id
-                snapshot["created"][key] = ch.id
-                save_snapshot()
-            except discord.HTTPException as e:
-                cl.error(f"Create {spec['name']}: {e}")
-        await cl.update(step, "✅" if len(created_ids) == sum(isinstance(k, str) for k in chans) else "⚠️",
-                        f"{len(snapshot['created'])} created")
-
-        # 3. One name/topic edit per channel ----------------------------------
-        step = steps[2]
         await cl.update(step, "🔄")
         edited = 0
         items = [(cid, PLAN["categories"][cid]) for cid in cats] + \
-                [(k, PLAN["channels"][k]) for k in chans if isinstance(k, int)]
+                [(k, PLAN["channels"][k]) for k in chans]
         for i, (cid, spec) in enumerate(items, 1):
             ch = guild.get_channel(cid)
             if ch is None:
@@ -629,29 +618,27 @@ class Migration(commands.Cog):
                 kwargs["name"] = spec["name"]
             if "topic" in spec and ch.type in _TOPIC_KINDS and getattr(ch, "topic", None) != spec["topic"]:
                 kwargs["topic"] = spec["topic"]
-            if not kwargs:
-                continue
-            try:
-                await ch.edit(reason=REASON, **kwargs)
-                edited += 1
-            except discord.HTTPException as e:
-                cl.error(f"Edit {spec['name']} ({cid}): {e}")
+            if kwargs:
+                try:
+                    await ch.edit(reason=REASON, **kwargs)
+                    edited += 1
+                except discord.HTTPException as e:
+                    cl.error(f"Edit {spec['name']} ({cid}): {e}")
             if i % 6 == 0:
                 await cl.update(step, note=f"{i}/{len(items)}")
         await cl.update(step, "✅", f"{edited} edited")
 
-        # 4. One bulk position/parent update ----------------------------------
-        step = steps[3]
+        # 3. One bulk position/parent update ----------------------------------
+        step = steps[2]
         await cl.update(step, "🔄")
         payload = []
         for cid in cats:
             if guild.get_channel(cid) is not None:
                 payload.append({"id": cid, "position": PLAN["categories"][cid]["position"]})
         for pos, key in enumerate(chans):
-            cid = created_ids.get(key) if isinstance(key, str) else key
-            if cid is None or guild.get_channel(cid) is None:
+            if guild.get_channel(key) is None:
                 continue
-            payload.append({"id": cid, "position": pos, "parent_id": PLAN["channels"][key]["category"],
+            payload.append({"id": key, "position": pos, "parent_id": PLAN["channels"][key]["category"],
                             "lock_permissions": False})
         try:
             await http.bulk_channel_update(guild.id, payload, reason=REASON)
@@ -660,34 +647,8 @@ class Migration(commands.Cog):
             cl.error(f"Bulk position update: {e}")
             await cl.update(step, "❌")
 
-        # 5. Archive permissions + sync ---------------------------------------
-        step = steps[4]
-        await cl.update(step, "🔄")
-        archive = guild.get_channel(ARCHIVE_CATEGORY_ID)
-        if isinstance(archive, discord.CategoryChannel):
-            try:
-                ow = archive.overwrites_for(guild.default_role)
-                for perm in ARCHIVE_DENY:
-                    setattr(ow, perm, False)
-                await archive.set_permissions(guild.default_role, overwrite=ow, reason=REASON)
-                sync_payload = []
-                for pos, key in enumerate(chans):
-                    if isinstance(key, int) and PLAN["channels"][key]["category"] == ARCHIVE_CATEGORY_ID \
-                            and guild.get_channel(key) is not None:
-                        sync_payload.append({"id": key, "position": pos, "parent_id": ARCHIVE_CATEGORY_ID,
-                                             "lock_permissions": True})
-                if sync_payload:
-                    await http.bulk_channel_update(guild.id, sync_payload, reason=REASON)
-                await cl.update(step, "✅", f"{len(sync_payload)} synced")
-            except discord.HTTPException as e:
-                cl.error(f"Archive permissions: {e}")
-                await cl.update(step, "❌")
-        else:
-            cl.error("Archive category not found")
-            await cl.update(step, "❌")
-
-        # 6. Server name -------------------------------------------------------
-        step = steps[5]
+        # 4. Server name -------------------------------------------------------
+        step = steps[3]
         await cl.update(step, "🔄")
         if guild.name != PLAN["name"]:
             try:
@@ -699,42 +660,80 @@ class Migration(commands.Cog):
         else:
             await cl.update(step, "✅", "already set")
 
-        # 7. Events category ---------------------------------------------------
-        step = steps[6]
+        # 5. Delete leftovers, only if empty -------------------------------------
+        step = steps[4]
         await cl.update(step, "🔄")
-        events = guild.get_channel(EVENTS_CATEGORY_ID)
-        children = None
-        if isinstance(events, discord.CategoryChannel):
-            # Don't trust the gateway cache right after a raw bulk move: ask the API.
+        deleted_chans, kept_chans, deleted_cats, kept_cats = 0, [], 0, 0
+        try:
+            # The gateway cache is stale after a raw bulk move: ask the API.
+            fresh = await guild.fetch_channels()
+        except discord.HTTPException as e:
+            fresh = None
+            cl.error(f"Could not re-fetch channels, nothing deleted: {e}")
+        if fresh is not None:
+            by_id = {c.id: c for c in fresh}
+            for cid, d in PLAN["delete_channels"].items():
+                ch = by_id.get(cid)
+                if ch is None:
+                    continue
+                if await _has_content(ch):
+                    kept_chans.append(cid)
+                    cl.error(f"Kept {d['label']} ({cid}): it has messages/threads (or the check failed)")
+                    continue
+                try:
+                    await ch.delete(reason=REASON)
+                    snapshot["deleted"].append(cid)
+                    save_snapshot()
+                    deleted_chans += 1
+                except discord.HTTPException as e:
+                    kept_chans.append(cid)
+                    cl.error(f"Delete {d['label']} ({cid}): {e}")
+            if kept_chans:
+                # Move non-empty leftovers to the end of the fallback category.
+                fb = PLAN["fallback_category"]
+                base = sum(1 for k in chans if PLAN["channels"][k]["category"] == fb)
+                extra = [{"id": cid, "position": base + n, "parent_id": fb, "lock_permissions": False}
+                         for n, cid in enumerate(kept_chans)]
+                try:
+                    await http.bulk_channel_update(guild.id, extra, reason=REASON)
+                except discord.HTTPException as e:
+                    cl.error(f"Moving kept channels: {e}")
             try:
                 fresh = await guild.fetch_channels()
-                children = [c for c in fresh if getattr(c, "category_id", None) == EVENTS_CATEGORY_ID]
             except discord.HTTPException as e:
-                cl.error(f"Could not re-fetch channels, Events kept: {e}")
-        if events is None:
-            await cl.update(step, "✅", "not present")
-        elif not isinstance(events, discord.CategoryChannel):
-            cl.error(f"{EVENTS_CATEGORY_ID} is a {events.type}, not a category – not deleted")
-            await cl.update(step, "❌")
-        elif children is None or children or events.channels:
-            n = len(children) if children is not None else "?"
-            await cl.update(step, "⚠️", f"kept – still contains {n} channel(s)")
-        else:
-            try:
-                await events.delete(reason=REASON)
-                snapshot["events_deleted"] = True
-                save_snapshot()
-                await cl.update(step, "✅", "deleted")
-            except discord.HTTPException as e:
-                cl.error(f"Delete Events: {e}")
-                await cl.update(step, "❌")
+                fresh = None
+                cl.error(f"Could not re-fetch channels, categories kept: {e}")
+        if fresh is not None:
+            for cid, d in PLAN["delete_categories"].items():
+                cat = guild.get_channel(cid)
+                if cat is None:
+                    continue
+                if not isinstance(cat, discord.CategoryChannel):
+                    cl.error(f"{cid} is a {cat.type}, not a category – not deleted")
+                    continue
+                if any(getattr(c, "category_id", None) == cid for c in fresh):
+                    kept_cats += 1
+                    cl.error(f"Kept category {d['label']} ({cid}): still has channels")
+                    continue
+                try:
+                    await cat.delete(reason=REASON)
+                    snapshot["deleted"].append(cid)
+                    save_snapshot()
+                    deleted_cats += 1
+                except discord.HTTPException as e:
+                    kept_cats += 1
+                    cl.error(f"Delete category {d['label']} ({cid}): {e}")
+        clean = not kept_chans and not kept_cats and fresh is not None
+        await cl.update(step, "✅" if clean else "⚠️",
+                        f"{deleted_chans} channel(s), {deleted_cats} categor(ies) deleted; "
+                        f"{len(kept_chans)} channel(s), {kept_cats} categor(ies) kept")
         return cl
 
     # -------------------------------------------------------------- rollback
     async def _rollback(self, interaction: discord.Interaction) -> Checklist:
         guild = interaction.guild
-        steps = ["Load snapshot", "Recreate Events category", "Names / topics / permissions",
-                 "Positions & categories", "Remove created channels", "Server name"]
+        steps = ["Load snapshot", "Recreate deleted items", "Names / topics / permissions",
+                 "Positions & categories", "Server name"]
         cl = Checklist(interaction, "Metis migration rollback", steps)
         await cl.update()
         http = guild._state.http
@@ -749,26 +748,54 @@ class Migration(commands.Cog):
             await cl.update(step, "❌")
             return cl
         channels: Dict[str, dict] = snap.get("channels", {})
+        deleted_ids = [int(x) for x in snap.get("deleted") or []]
         await cl.update(step, "✅", f"{snap.get('timestamp')} · {len(channels)} items")
 
-        # Recreate Events --------------------------------------------------------
+        # Recreate deleted categories, then deleted channels ---------------------
         step = steps[1]
         await cl.update(step, "🔄")
         parent_map: Dict[int, int] = {}
-        ev = channels.get(str(EVENTS_CATEGORY_ID))
-        if ev is None:
-            await cl.update(step, "✅", "not in snapshot")
-        elif guild.get_channel(EVENTS_CATEGORY_ID) is not None:
-            await cl.update(step, "✅", "still exists")
-        else:
+        recreated = 0
+        community = "COMMUNITY" in guild.features
+        ordered = [i for i in deleted_ids if channels.get(str(i), {}).get("type") == str(discord.ChannelType.category)] \
+            + [i for i in deleted_ids if channels.get(str(i), {}).get("type") != str(discord.ChannelType.category)]
+        for old_id in ordered:
+            data = channels.get(str(old_id))
+            if data is None:
+                cl.error(f"Recreate {old_id}: not in snapshot")
+                continue
+            if guild.get_channel(old_id) is not None:
+                continue
+            ow = _overwrites_from_snapshot(guild, data["overwrites"])
+            ctype = data["type"]
+            parent = data.get("parent_id")
+            parent_id = parent_map.get(parent, parent) if parent else None
+            category = guild.get_channel(parent_id) if parent_id else None
             try:
-                new_cat = await guild.create_category(
-                    ev["name"], overwrites=_overwrites_from_snapshot(guild, ev["overwrites"]), reason=REASON)
-                parent_map[EVENTS_CATEGORY_ID] = new_cat.id
-                await cl.update(step, "✅", f"new id {new_cat.id}")
-            except discord.HTTPException as e:
-                cl.error(f"Recreate Events: {e}")
-                await cl.update(step, "❌")
+                if ctype == str(discord.ChannelType.category):
+                    new = await guild.create_category(data["name"], overwrites=ow, reason=REASON)
+                elif ctype == str(discord.ChannelType.forum):
+                    if not community:
+                        cl.error(f"Recreate {data['name']}: server has no COMMUNITY feature")
+                        continue
+                    new = await guild.create_forum(data["name"], topic=data.get("topic") or None,
+                                                   category=category, overwrites=ow, reason=REASON)
+                elif ctype == str(discord.ChannelType.voice):
+                    new = await guild.create_voice_channel(data["name"], category=category,
+                                                           overwrites=ow, reason=REASON)
+                elif ctype == str(discord.ChannelType.stage_voice):
+                    new = await guild.create_stage_channel(data["name"], category=category,
+                                                           overwrites=ow, reason=REASON)
+                else:  # text and news (announcement channels are recreated as text; news needs COMMUNITY)
+                    new = await guild.create_text_channel(data["name"], topic=data.get("topic") or None,
+                                                          category=category, overwrites=ow,
+                                                          news=(ctype == str(discord.ChannelType.news) and community),
+                                                          reason=REASON)
+                parent_map[old_id] = new.id
+                recreated += 1
+            except (discord.HTTPException, TypeError) as e:
+                cl.error(f"Recreate {data['name']} ({old_id}): {e}")
+        await cl.update(step, "✅", f"{recreated} recreated")
 
         # Names / topics / overwrites (one edit per channel) -----------------------
         step = steps[2]
@@ -776,7 +803,7 @@ class Migration(commands.Cog):
         restored = 0
         for sid, data in channels.items():
             cid = int(sid)
-            if cid == EVENTS_CATEGORY_ID:
+            if cid in deleted_ids:
                 continue
             ch = guild.get_channel(cid)
             if ch is None:
@@ -819,27 +846,8 @@ class Migration(commands.Cog):
             cl.error(f"Bulk position restore: {e}")
             await cl.update(step, "❌")
 
-        # Created channels -------------------------------------------------------------
-        step = steps[4]
-        await cl.update(step, "🔄")
-        removed, kept = 0, 0
-        for key, cid in (snap.get("created") or {}).items():
-            ch = guild.get_channel(int(cid))
-            if ch is None:
-                continue
-            if await _has_content(ch):
-                kept += 1
-                cl.error(f"Kept {ch.name} ({cid}): it has messages/threads")
-                continue
-            try:
-                await ch.delete(reason=REASON)
-                removed += 1
-            except discord.HTTPException as e:
-                cl.error(f"Delete {ch.name} ({cid}): {e}")
-        await cl.update(step, "✅" if not kept else "⚠️", f"{removed} removed, {kept} kept")
-
         # Server name -------------------------------------------------------------------
-        step = steps[5]
+        step = steps[4]
         await cl.update(step, "🔄")
         old_name = snap.get("guild_name")
         if old_name and guild.name != old_name:
