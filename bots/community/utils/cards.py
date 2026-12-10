@@ -47,7 +47,8 @@ RING_W = 3
 RING_GAP = 10
 TEXT_X = 460
 TEXT_MAX_W = W - TEXT_X - 120
-NAME_SIZE = 92
+NAME_SIZE = 92            # Geist 750: cap height 66px, identical to the previous Geist Bold 92px
+NAME_TRACKING_EM = -0.07  # same letter-spacing as the metis.f1shy312.com hero headline
 META_SIZE = 32
 LINE_GAP = 16  # name descender line -> second line cap top
 
@@ -59,10 +60,21 @@ EDGE_DOT_ALPHA = 0.7
 DOT_CELL = 8
 DOT_R = 1.2
 
+# Boost background pattern ("Variant C - Metis pattern")
+PATTERN_PITCH = 12.8      # 12.8px at 1600px = exactly 8px in the 1000px GIF (no moire)
+PATTERN_DOT_R = 1.2
+PATTERN_DOT_ALPHA = 0.19
+PATTERN_FADE = (0.30, 1.0)  # dot grid invisible left of 30% width, full at the right edge
+WATERMARK_ALPHA = 0.08
+WATERMARK_ALPHA_GREY = 0.065  # grey reads brighter than pink on the dark base
+WATERMARK_SCALE = 1.3     # M height relative to the card height
+
 FONT_FILES = {
     "sans": "Geist-Regular.ttf",
     "sans_semibold": "Geist-SemiBold.ttf",
     "sans_bold": "Geist-Bold.ttf" if (FONTS / "Geist-Bold.ttf").exists() else "Geist-ExtraBold.ttf",
+    # Hero headline font of the Metis website: Geist variable at wght 750 (static instance)
+    "name": "Geist-Hero750.ttf" if (FONTS / "Geist-Hero750.ttf").exists() else "Geist-Bold.ttf",
     "sans_heavy": "Geist-ExtraBold.ttf",
     "mono": "GeistMono-Medium.ttf",
 }
@@ -158,6 +170,43 @@ def draw_tracked(draw, xy, text, fnt, fill, tracking=0.0, anchor="ls"):
     return x - tracking
 
 
+def _is_hero_font(fnt) -> bool:
+    return "Hero750" in str(getattr(fnt, "path", ""))
+
+
+def name_tracking(fnt) -> float:
+    """CSS-style letter-spacing in px; only for the Latin hero font (fallback scripts keep shaping)."""
+    return NAME_TRACKING_EM * fnt.size if _is_hero_font(fnt) else 0.0
+
+
+def tracked_length(draw, text, fnt, tracking) -> float:
+    if not text:
+        return 0.0
+    return draw.textlength(text, font=fnt) + tracking * (len(text) - 1)
+
+
+def truncate_tracked(draw, text, fnt, max_w, tracking):
+    """Like truncate_text, but measures with letter-spacing."""
+    if tracked_length(draw, text, fnt, tracking) <= max_w:
+        return text
+    t = text
+    while t and tracked_length(draw, t.rstrip() + "…", fnt, tracking) > max_w:
+        t = t[:-1]
+    return (t.rstrip() + "…") if t.strip() else "…"
+
+
+def draw_spaced(draw, xy, text, fnt, fill, tracking):
+    """Letter-spaced text that keeps kerning: each glyph sits at advance(prefix) + i*tracking."""
+    x, y = xy
+    if not tracking:
+        draw.text((x, y), text, font=fnt, fill=fill, anchor="ls")
+        return
+    for i, ch in enumerate(text):
+        if not ch.isspace():
+            draw.text((x + draw.textlength(text[:i], font=fnt) + i * tracking, y), ch,
+                      font=fnt, fill=fill, anchor="ls")
+
+
 def cap_height(fnt) -> int:
     l, t, r, b = fnt.getbbox("H", anchor="ls")
     return -t
@@ -236,6 +285,53 @@ def wordmark(height, alpha=1.0):
     if alpha < 1:
         img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha)))
     return img
+
+
+# ------------------------------------------------------------------ boost background pattern
+def _smoothstep(e0, e1, x):
+    t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+
+
+@lru_cache(maxsize=4)
+def metis_pattern(size, color):
+    """Static 'Metis pattern': faint dot grid fading in toward the right + big cropped M watermark."""
+    w, h = size
+    s = 4
+    dots = Image.new("L", (w * s, h * s), 0)
+    dd = ImageDraw.Draw(dots)
+    p, r = PATTERN_PITCH * s, PATTERN_DOT_R * s
+    off = PATTERN_PITCH * s * 0.4375  # dot centres land on GIF pixel centres after the 0.625x resize
+    yy = off
+    while yy < h * s:
+        xx = off
+        while xx < w * s:
+            dd.ellipse((xx - r, yy - r, xx + r, yy + r), fill=255)
+            xx += p
+        yy += p
+    dots = dots.resize(size, Image.LANCZOS)
+    e0, e1 = PATTERN_FADE
+    ramp = Image.new("L", (w, 1))
+    ramp.putdata([int(255 * PATTERN_DOT_ALPHA * _smoothstep(e0, e1, (x + 0.5) / w)) for x in range(w)])
+    a = ImageChops.multiply(dots, ramp.resize(size))
+
+    mp = BRAND / "metis-m-white.png"
+    if mp.exists():
+        m = Image.open(mp).convert("RGBA")
+        bb = m.getchannel("A").getbbox()
+        if bb:
+            m = m.crop(bb)
+        mh = int(h * WATERMARK_SCALE)
+        m = m.getchannel("A").resize((int(m.width * mh / m.height), mh), Image.LANCZOS)
+        wm_alpha = WATERMARK_ALPHA_GREY if color == tuple(GREY) else WATERMARK_ALPHA
+        m = m.point(lambda v: int(v * wm_alpha))
+        wm = Image.new("L", size, 0)
+        # Bleeds off the top/right edge, right of the avatar/name start.
+        wm.paste(m, (w - int(m.width * 0.78), -int(mh * 0.16)))
+        a = ImageChops.add(a, ImageChops.multiply(wm, ImageChops.invert(a)))
+    layer = Image.new("RGBA", size, tuple(color) + (0,))
+    layer.putalpha(a)
+    return layer
 
 
 # ------------------------------------------------------------------ Computer-Use edge
@@ -335,8 +431,9 @@ def _content_layer(avatar, ring_color, name, meta_runs, glow_color, glow_alpha=1
     layer.alpha_composite(avatar, (AVATAR_X, cy - AVATAR_D // 2))
 
     dr = ImageDraw.Draw(layer)
-    f_name = font_for_text("sans_bold", NAME_SIZE, name)
-    name_text = truncate_text(dr, name, f_name, TEXT_MAX_W)
+    f_name = font_for_text("name", NAME_SIZE, name)
+    tracking = name_tracking(f_name)
+    name_text = truncate_tracked(dr, name, f_name, TEXT_MAX_W, tracking)
     meta_text = "".join(t for t, _ in meta_runs)
     f_meta = font_for_text("sans", META_SIZE, meta_text)
     # Vertical metrics come from the fonts (cap height + descent), never from the
@@ -348,7 +445,7 @@ def _content_layer(avatar, ring_color, name, meta_runs, glow_color, glow_alpha=1
     top = cy - total / 2
     b_name = round(top + cn)
     b_meta = round(b_name + d_name + LINE_GAP + cm)
-    dr.text((TEXT_X - 3, b_name), name_text, font=f_name, fill=FG, anchor="ls")
+    draw_spaced(dr, (TEXT_X - 3, b_name), name_text, f_name, FG, tracking)
     x = TEXT_X
     for text, color in meta_runs:
         dr.text((x, b_meta), text, font=f_meta, fill=color, anchor="ls")
@@ -360,8 +457,10 @@ def _content_layer(avatar, ring_color, name, meta_runs, glow_color, glow_alpha=1
     return layer
 
 
-def _compose(bg, edge_color, content, phase, dot_offset=(0, 0)):
+def _compose(bg, edge_color, content, phase, dot_offset=(0, 0), pattern=None):
     card = Image.new("RGBA", (W, H), bg + (255,))
+    if pattern is not None:
+        card.alpha_composite(metis_pattern((W, H), tuple(pattern)))
     card.alpha_composite(computer_use_edge((W, H), edge_color, phase=phase, dot_offset=dot_offset))
     card.alpha_composite(content)
     card.putalpha(rounded_mask((W, H), CARD_RADIUS))
@@ -395,17 +494,17 @@ def render_boost_card(avatar_bytes, display_name, boost_count, tier, booster_num
     name = clean_name(display_name)
     if locked:
         runs = [("Boost", PINK), (" to unlock your card", MUTED)]
-        edge_color, ring_color, glow = LOCKED_EDGE, GREY, (255, 255, 255)
+        edge_color, ring_color, glow, pattern = LOCKED_EDGE, GREY, (255, 255, 255), GREY
     else:
         runs = [("Thanks for your support!", MUTED)]
         if booster_number:
             runs.append((f"  Booster #{fmt_num(booster_number)}", PINK))
-        edge_color, ring_color, glow = PINK, PINK, PINK
+        edge_color, ring_color, glow, pattern = PINK, PINK, PINK, PINK
     content = _content_layer(avatar_disc(avatar_bytes, AVATAR_D, name), ring_color, name, runs, glow,
                              glow_alpha=0 if animated else 10)
 
     if not animated:
-        return _png(_compose(BG_BOOST, edge_color, content, phase=1.3)), "png"
+        return _png(_compose(BG_BOOST, edge_color, content, phase=1.3, pattern=pattern)), "png"
 
     frames = max(2, int(frames))
     gh = int(H * gif_width / W)
@@ -413,7 +512,7 @@ def render_boost_card(avatar_bytes, display_name, boost_count, tier, booster_num
     for i in range(frames):
         t = i / frames
         img = _compose(BG_BOOST, edge_color, content, phase=t * 2 * math.pi,
-                       dot_offset=(t * DOT_CELL, t * DOT_CELL))
+                       dot_offset=(t * DOT_CELL, t * DOT_CELL), pattern=pattern)
         rgba_frames.append(img.resize((gif_width, gh), Image.LANCZOS))
     alpha = rgba_frames[0].getchannel("A")
     hole = alpha.point(lambda v: 255 if v < 128 else 0)
