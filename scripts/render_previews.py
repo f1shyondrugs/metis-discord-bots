@@ -45,10 +45,6 @@ def main():
         ("welcome_fancy.png", lambda: cards.render_welcome_card(None, "𝓯𝓪𝓷𝓬𝔂 ✨ ναός", 7)),
         ("boost.png", lambda: cards.render_boost_card(avatar, "Das_F1sHy312", 7, 2, booster_number=3,
                                                       since="Dec 2026")[0]),
-        ("boost_locked.png", lambda: cards.render_boost_card(avatar, "Das_F1sHy312", 7, 2, booster_number=3,
-                                                             since="Dec 2026", locked=True)[0]),
-        ("boost_locked.gif", lambda: cards.render_boost_card(avatar, "Das_F1sHy312", 7, 2, booster_number=3,
-                                                             since="Dec 2026", locked=True, animated=True)[0]),
         ("boost.gif", lambda: cards.render_boost_card(avatar, "Das_F1sHy312", 7, 2, booster_number=3,
                                                       since="Dec 2026", animated=True)[0]),
     ]

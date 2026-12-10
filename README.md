@@ -34,7 +34,6 @@ Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and e
 - **NEW · Invite tracking** – resolves which invite (or the vanity URL) a member used, counts regular / left / fake (young accounts) / bonus invites
   - `/invites stats [user]` · `/invites leaderboard` · `/invites who <member>` · `/invites bonus <user> <amount>` (Manage Server)
 - **NEW · Metis welcome & boost cards** – rendered welcome card on join (with inviter), animated boost card (GIF, "You’re Booster #N") on server boost, with a thank-you ping
-  - `/boostcard` – your own card; non-boosters get an animated **locked preview**
   - `/testwelcome`, `/testboost` – admin test posts
 
 ### Moderation bot
@@ -51,11 +50,9 @@ The cards borrow the look of Metis' **Computer Use** mode: when the agent contro
 
 Rendering is pure Pillow (`bots/community/utils/cards.py`), runs in `asyncio.to_thread` so the event loop never blocks, and boost cards are always animated GIFs and fall back to PNG only if rendering fails or the file exceeds the upload limit.
 
-| Welcome | Boost (PNG fallback) |
-| :---: | :---: |
-| <img src="previews/welcome.png" width="420"> | <img src="previews/boost.png" width="420"> |
-| **Boost (animated GIF)** | **`/boostcard` locked preview (animated)** |
-| <img src="previews/boost.gif" width="420"> | <img src="previews/boost_locked.gif" width="420"> |
+| Welcome | Boost (PNG fallback) | Boost (animated GIF) |
+| :---: | :---: | :---: |
+| <img src="previews/welcome.png" width="300"> | <img src="previews/boost.png" width="300"> | <img src="previews/boost.gif" width="300"> |
 
 Regenerate the previews with `.venv/bin/python scripts/render_previews.py`.
 

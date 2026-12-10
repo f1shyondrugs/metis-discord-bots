@@ -132,7 +132,7 @@ class Welcome(commands.Cog):
         )
         return discord.File(io.BytesIO(data), filename="welcome.png")
 
-    async def _boost_file(self, member, *, locked: bool = False) -> discord.File:
+    async def _boost_file(self, member) -> discord.File:
         guild: discord.Guild = member.guild
         avatar = await _avatar_bytes(member)
         kwargs = dict(
@@ -140,10 +140,9 @@ class Welcome(commands.Cog):
             display_name=member.display_name,
             boost_count=guild.premium_subscription_count or 0,
             tier=guild.premium_tier or 0,
-            booster_number=None if locked else self._booster_number(guild, member),
-            since="" if locked else self._since(member),
+            booster_number=self._booster_number(guild, member),
+            since=self._since(member),
             server_name=self.server_name,
-            locked=locked,
         )
         limit = self._upload_limit(guild)
         try:
@@ -261,25 +260,6 @@ class Welcome(commands.Cog):
                            allowed_mentions=discord.AllowedMentions(users=[interaction.user],
                                                                     everyone=False, roles=False))
         await interaction.followup.send(f"Test boost posted in {channel.mention}.", ephemeral=True)
-
-    @app_commands.command(name="boostcard", description="Show your boost card")
-    @app_commands.guild_only()
-    async def boostcard(self, interaction: discord.Interaction):
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        member = interaction.user
-        if not isinstance(member, discord.Member):
-            member = interaction.guild.get_member(member.id) or member
-        boosting = getattr(member, "premium_since", None) is not None
-        if boosting:
-            file = await self._boost_file(member)
-            await interaction.followup.send("💎 Thanks for boosting! Here's your card.", file=file, ephemeral=True)
-        else:
-            file = await self._boost_file(member, locked=True)
-            await interaction.followup.send(
-                f"🔒 Your card is locked. Boost **{self.server_name}** to unlock it - "
-                f"plus your own spot in the pantheon.",
-                file=file, ephemeral=True,
-            )
 
 
 async def setup(bot: commands.Bot):
