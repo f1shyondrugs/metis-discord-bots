@@ -75,7 +75,6 @@ class Welcome(commands.Cog):
 
     def _welcome_text(self, member: discord.abc.User) -> str:
         return f"Welcome to {self.server_name}, {member.mention}! 👋"
-        return text
 
     @staticmethod
     def _boost_text(member: discord.abc.User) -> str:
