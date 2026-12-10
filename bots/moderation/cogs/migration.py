@@ -80,8 +80,8 @@ PLAN = {
         1355256119508865106: _c("text", "📢-announcements", C_START, 2,
                                 "News, releases and events around Metis."),
         1399138423339487284: _c("text", "🔔-changelog", C_START, 3, "Automatic release & commit feed of Metis."),
-        1355294905098043482: _c("text", "🗺️-roadmap", C_START, 4,
-                                "What's coming next for Metis – previews and plans."),
+        1355294905098043482: _c("text", "😲-sneak-peeks", C_START, 4,
+                                "Previews of upcoming Metis features."),
         1355254647996284949: _c("text", "📊-polls", C_START, 5, "Vote on what Metis should do next."),
         1361776606200336555: _c("text", "🎁-giveaways", C_START, 6, "Giveaways for the Metis community."),
         # METIS
