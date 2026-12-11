@@ -20,7 +20,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils.cards import clean_name, render_boost_card, render_welcome_card
+from utils.cards import clean_name, render_boost_card, render_welcome_card, render_welcome_gif
 
 logger = logging.getLogger("metis_bot.welcome")
 
@@ -116,6 +116,14 @@ class Welcome(commands.Cog):
         guild = getattr(member, "guild", None)
         member_number = (guild.member_count if guild and guild.member_count else 1)
         avatar = await _avatar_bytes(member)
+        limit = self._upload_limit(guild)
+        try:
+            data = await asyncio.to_thread(render_welcome_gif, avatar, member.display_name, member_number)
+            if len(data) <= limit:
+                return discord.File(io.BytesIO(data), filename="welcome.gif")
+            logger.warning("Animated welcome card too large (%d bytes, limit %d), falling back to PNG", len(data), limit)
+        except Exception:
+            logger.warning("Animated welcome card failed, falling back to PNG", exc_info=True)
         data = await asyncio.to_thread(
             render_welcome_card, avatar, member.display_name, member_number, inviter_name, self.server_name,
         )

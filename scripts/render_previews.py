@@ -40,6 +40,7 @@ def main():
     avatar = fetch_avatar()
     jobs = [
         ("welcome.png", lambda: cards.render_welcome_card(avatar, "Das_F1sHy312", 128, inviter_name="lotb_noah")),
+        ("welcome.gif", lambda: cards.render_welcome_gif(avatar, "Das_F1sHy312", 128)),
         ("welcome_longname.png", lambda: cards.render_welcome_card(
             avatar, "ThisIsAVeryLongDisplayNameForTesting_123", 4096)),
         ("welcome_fancy.png", lambda: cards.render_welcome_card(None, "𝓯𝓪𝓷𝓬𝔂 ✨ ναός", 7)),

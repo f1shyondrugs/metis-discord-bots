@@ -473,6 +473,41 @@ def _png(img):
     return buf.getvalue()
 
 
+def _encode_gif(content, bg, edge_color, pattern, frames, gif_width):
+    """Animated GIF where only the edge (and dot grid) moves."""
+    frames = max(2, int(frames))
+    gh = int(H * gif_width / W)
+    rgba_frames = []
+    for i in range(frames):
+        t = i / frames
+        img = _compose(bg, edge_color, content, phase=t * 2 * math.pi,
+                       dot_offset=(t * DOT_CELL, t * DOT_CELL), pattern=pattern)
+        rgba_frames.append(img.resize((gif_width, gh), Image.LANCZOS))
+    alpha = rgba_frames[0].getchannel("A")
+    hole = alpha.point(lambda v: 255 if v < 128 else 0)
+
+    def flat(img):
+        rgb = Image.new("RGB", img.size, bg)
+        rgb.paste(img, (0, 0), img.getchannel("A"))
+        return rgb
+
+    flats = [flat(f) for f in rgba_frames]
+    # One shared palette from a few frames stacked; 255 colours + index 255 for transparency.
+    sample = Image.new("RGB", (gif_width, gh * 3))
+    for k, idx in enumerate((0, frames // 3, 2 * frames // 3)):
+        sample.paste(flats[idx], (0, gh * k))
+    pal = sample.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    out = []
+    for rgb in flats:
+        p = rgb.quantize(palette=pal, dither=Image.Dither.NONE)
+        p.paste(255, (0, 0), hole)
+        out.append(p)
+    buf = io.BytesIO()
+    out[0].save(buf, format="GIF", save_all=True, append_images=out[1:], duration=70, loop=0,
+                transparency=255, disposal=1, optimize=False)
+    return buf.getvalue()
+
+
 # ------------------------------------------------------------------ public API
 def render_welcome_card(avatar_bytes, display_name, member_number, inviter_name=None, server_name="Metis") -> bytes:
     """``inviter_name`` and ``server_name`` are accepted for API compatibility; the card does not show them."""
@@ -482,6 +517,16 @@ def render_welcome_card(avatar_bytes, display_name, member_number, inviter_name=
         [(f"Member #{fmt_num(member_number)}", MUTED)], (255, 255, 255),
     )
     return _png(_compose(BG_WELCOME, GREY, content, phase=0.9))
+
+
+def render_welcome_gif(avatar_bytes, display_name, member_number, frames=20, gif_width=1000) -> bytes:
+    """Animated join card (GIF): same design as the PNG, only the edge moves."""
+    name = clean_name(display_name)
+    content = _content_layer(
+        avatar_disc(avatar_bytes, AVATAR_D, name), GREY, name,
+        [(f"Member #{fmt_num(member_number)}", MUTED)], (255, 255, 255), glow_alpha=0,
+    )
+    return _encode_gif(content, BG_WELCOME, GREY, None, max(2, int(frames)), gif_width)
 
 
 def render_boost_card(avatar_bytes, display_name, boost_count, tier, booster_number=None, since="",
@@ -507,37 +552,7 @@ def render_boost_card(avatar_bytes, display_name, boost_count, tier, booster_num
     if not animated:
         return _png(_compose(BG_BOOST, edge_color, content, phase=1.3, pattern=pattern)), "png"
 
-    frames = max(2, int(frames))
-    gh = int(H * gif_width / W)
-    rgba_frames = []
-    for i in range(frames):
-        t = i / frames
-        img = _compose(BG_BOOST, edge_color, content, phase=t * 2 * math.pi,
-                       dot_offset=(t * DOT_CELL, t * DOT_CELL), pattern=pattern)
-        rgba_frames.append(img.resize((gif_width, gh), Image.LANCZOS))
-    alpha = rgba_frames[0].getchannel("A")
-    hole = alpha.point(lambda v: 255 if v < 128 else 0)
-
-    def flat(img):
-        rgb = Image.new("RGB", img.size, BG_BOOST)
-        rgb.paste(img, (0, 0), img.getchannel("A"))
-        return rgb
-
-    flats = [flat(f) for f in rgba_frames]
-    # One shared palette from a few frames stacked; 255 colours + index 255 for transparency.
-    sample = Image.new("RGB", (gif_width, gh * 3))
-    for k, idx in enumerate((0, frames // 3, 2 * frames // 3)):
-        sample.paste(flats[idx], (0, gh * k))
-    pal = sample.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
-    out = []
-    for rgb in flats:
-        p = rgb.quantize(palette=pal, dither=Image.Dither.NONE)
-        p.paste(255, (0, 0), hole)
-        out.append(p)
-    buf = io.BytesIO()
-    out[0].save(buf, format="GIF", save_all=True, append_images=out[1:], duration=70, loop=0,
-                transparency=255, disposal=1, optimize=False)
-    return buf.getvalue(), "gif"
+    return _encode_gif(content, BG_BOOST, edge_color, pattern, frames, gif_width), "gif"
 
 
-__all__ = ["render_welcome_card", "render_boost_card", "clean_name"]
+__all__ = ["render_welcome_card", "render_welcome_gif", "render_boost_card", "clean_name"]

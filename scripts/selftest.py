@@ -96,9 +96,11 @@ async def test_community(tmp):
         res = await inv.wait_for_join_result(FakeMember(), timeout=0.2)
         check("wait_for_join_result times out -> None", res is None)
 
-        from utils.cards import render_welcome_card, render_boost_card
+        from utils.cards import render_welcome_card, render_welcome_gif, render_boost_card
         png = await asyncio.to_thread(render_welcome_card, None, "Selftest", 42, "Inviter")
         check("render welcome card (no avatar)", png[:8] == b"\x89PNG\r\n\x1a\n", f"{len(png)} bytes")
+        gif = await asyncio.to_thread(render_welcome_gif, None, "Selftest", 42, frames=4, gif_width=400)
+        check("render animated welcome card", gif[:3] == b"GIF", f"{len(gif)} bytes")
         data, ext = await asyncio.to_thread(render_boost_card, None, "Selftest", 3, 1, booster_number=3,
                                             animated=True, frames=4, gif_width=400)
         check("render animated boost card", ext == "gif" and data[:3] == b"GIF", f"{len(data)} bytes")
