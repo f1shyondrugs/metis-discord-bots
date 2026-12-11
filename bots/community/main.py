@@ -52,7 +52,7 @@ class MetisBot(commands.Bot):
         super().__init__(
             command_prefix='!',  # Fallback prefix (not used for slash commands)
             intents=intents,
-            activity=discord.Activity(type=discord.ActivityType.watching, name="Metis Community"),
+            activity=discord.Activity(type=discord.ActivityType.watching, name=os.getenv("BOT_STATUS_TEXT") or "Metis"),
             status=discord.Status.online
         )
         self.initial_extensions = [
@@ -67,6 +67,7 @@ class MetisBot(commands.Bot):
             'cogs.invites',
             'cogs.welcome',
             'cogs.github_feed',
+            'cogs.github_link',
         ]
         
     async def setup_hook(self):

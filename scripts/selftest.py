@@ -104,6 +104,17 @@ async def test_community(tmp):
         data, ext = await asyncio.to_thread(render_boost_card, None, "Selftest", 3, 1, booster_number=3,
                                             animated=True, frames=4, gif_width=400)
         check("render animated boost card", ext == "gif" and data[:3] == b"GIF", f"{len(data)} bytes")
+
+        await bot.load_extension("cogs.github_link")
+        import cogs.github_link as gl
+        os.environ["CONTRIBUTOR_REPOS"] = "a/b@main, c/d ;bad"
+        check("contributor repos parse", gl._repos() == ["a/b", "c/d"], str(gl._repos()))
+        st = gl.LinkStore(os.path.join(tmp, "links.db"))
+        st.put(1, 100, "alice", True)
+        check("link store unique github id", st.owner_of(100) == 1 and st.owner_of(101) is None)
+        names = sorted(c.qualified_name for c in bot.tree.walk_commands())
+        check("github commands", {"github link", "github recheck", "github status", "github unlink"} <= set(names),
+              ", ".join(names))
     finally:
         for name in list(bot.extensions):
             await bot.unload_extension(name)

@@ -73,7 +73,7 @@ class MetisBot(commands.Bot):
         logger.info(f"Logged in as {self.user.name} | {self.user.id}")
         await self.change_presence(activity=discord.Activity(
             type=discord.ActivityType.watching, 
-            name="Metis | github.com/f1shyondrugs/metis"
+            name=os.getenv("BOT_STATUS_TEXT") or "Metis"
         ))
         
         # Set up log channel
