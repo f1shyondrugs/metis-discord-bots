@@ -11,6 +11,9 @@ import io
 
 logger = logging.getLogger('metis_bot')
 
+# Metis logo shown in ticket embeds (thumbnail / footer icon). Set METIS_ICON_URL in .env to a PNG URL.
+METIS_ICON_URL = os.getenv("METIS_ICON_URL") or None
+
 # Persistent view for ticket creation
 class TicketView(discord.ui.View):
     def __init__(self, bot):
@@ -134,7 +137,7 @@ class TicketView(discord.ui.View):
             
             # Add visual elements
             embed.set_thumbnail(url=member.display_avatar.url)
-            embed.set_footer(text="Metis Support System", icon_url="https://github.com/f1shyondrugs.png")
+            embed.set_footer(text="Metis Support System", icon_url=METIS_ICON_URL)
             
             # Create ticket management view
             ticket_management = TicketManagementView(self.bot)
@@ -206,7 +209,7 @@ class TicketManagementView(discord.ui.View):
             ),
             color=discord.Color.orange()
         )
-        confirm_embed.set_footer(text="Metis Support System", icon_url="https://github.com/f1shyondrugs.png")
+        confirm_embed.set_footer(text="Metis Support System", icon_url=METIS_ICON_URL)
         
         # Create confirmation buttons
         confirm_view = ConfirmView(self.bot, original_interaction=interaction)
@@ -361,8 +364,8 @@ class TicketManagementView(discord.ui.View):
             )
             
             # Add visual elements
-            transcript_embed.set_thumbnail(url="https://github.com/f1shyondrugs.png")
-            transcript_embed.set_footer(text="Metis Support System", icon_url="https://github.com/f1shyondrugs.png")
+            transcript_embed.set_thumbnail(url=METIS_ICON_URL)
+            transcript_embed.set_footer(text="Metis Support System", icon_url=METIS_ICON_URL)
             
             # Send the transcript file to the user
             await interaction.followup.send(
@@ -457,8 +460,8 @@ class ConfirmView(discord.ui.View):
             )
         
         # Add visual elements
-        closing_embed.set_thumbnail(url="https://github.com/f1shyondrugs.png")
-        closing_embed.set_footer(text="Metis Support System", icon_url="https://github.com/f1shyondrugs.png")
+        closing_embed.set_thumbnail(url=METIS_ICON_URL)
+        closing_embed.set_footer(text="Metis Support System", icon_url=METIS_ICON_URL)
         
         # Disable all buttons in the original view
         for child in self.children:
@@ -515,8 +518,8 @@ class ConfirmView(discord.ui.View):
                 )
                 
                 # Add visual elements
-                dm_embed.set_thumbnail(url=interaction.guild.icon.url if interaction.guild.icon else "https://github.com/f1shyondrugs.png")
-                dm_embed.set_footer(text="Metis Support System", icon_url="https://github.com/f1shyondrugs.png")
+                dm_embed.set_thumbnail(url=interaction.guild.icon.url if interaction.guild.icon else METIS_ICON_URL)
+                dm_embed.set_footer(text="Metis Support System", icon_url=METIS_ICON_URL)
                 
                 await ticket_owner.send(embed=dm_embed)
                 
@@ -793,7 +796,7 @@ async def log_ticket_event(bot, guild, action, description, color, member=None, 
             
         embed.set_footer(
             text=f"Metis Ticket System | {guild.name}",
-            icon_url="https://github.com/f1shyondrugs.png"
+            icon_url=METIS_ICON_URL
         )
         
         # Send message with or without transcript
@@ -905,8 +908,8 @@ class Tickets(commands.Cog):
         )
         
         # Add a thumbnail
-        embed.set_thumbnail(url="https://github.com/f1shyondrugs.png")
-        embed.set_footer(text="Metis Support System", icon_url="https://github.com/f1shyondrugs.png")
+        embed.set_thumbnail(url=METIS_ICON_URL)
+        embed.set_footer(text="Metis Support System", icon_url=METIS_ICON_URL)
         
         # Create the ticket view with the create ticket button
         view = TicketView(self.bot)
