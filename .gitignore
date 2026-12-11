@@ -16,3 +16,4 @@ bots/*/data/jobs.json
 bots/*/data/invites.db
 previews/_tmp/
 *.tmp
+bots/*/data/github_feed.json

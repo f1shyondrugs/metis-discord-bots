@@ -66,6 +66,7 @@ class MetisBot(commands.Bot):
             'cogs.giveaway',
             'cogs.invites',
             'cogs.welcome',
+            'cogs.github_feed',
         ]
         
     async def setup_hook(self):
