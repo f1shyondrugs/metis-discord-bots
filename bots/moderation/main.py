@@ -59,9 +59,6 @@ class MetisBot(commands.Bot):
         await self.load_extension("cogs.tickets")
         logger.info("Loaded tickets cog")
 
-        if os.getenv("MIGRATION_ENABLED", "false").lower() == "true":
-            await self.load_extension("cogs.migration")
-            logger.info("Loaded migration cog")
         
         # Sync commands with guild
         if GUILD_ID:

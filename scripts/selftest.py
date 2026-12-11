@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Offline self-test for the invites, welcome and migration cogs.
+"""Offline self-test for the invites and welcome cogs.
 
 Loads each cog into a dummy commands.Bot (no login, no network), exercises the
-pure logic and validates the migration PLAN. Runs in a temporary directory so
-no real data/*.db or data/migration_*.json is touched.
+pure logic. Runs in a temporary directory so
+no real data/*.db is touched.
 
     .venv/bin/python scripts/selftest.py
 """
@@ -108,54 +108,11 @@ async def test_community(tmp):
         await bot.close()
 
 
-async def test_moderation(tmp):
-    use_bot_dir("moderation")
-    os.chdir(tmp)
-    os.environ["MIGRATION_OWNER_IDS"] = "1, 2;3"
-    bot = make_bot()
-    try:
-        await bot.load_extension("cogs.migration")
-        check("load cogs.migration", "Migration" in bot.cogs)
-        import cogs.migration as m
-        problems = m.validate_plan()
-        check("PLAN validates", not problems, "; ".join(problems))
-        ids = list(m.PLAN["categories"]) + list(m.PLAN["channels"])
-        check("PLAN has no duplicate IDs", len(ids) == len(set(ids)), f"{len(ids)} entries")
-        check("every channel targets a planned category",
-              all(c["category"] in m.PLAN["categories"] for c in m.PLAN["channels"].values()))
-        check("server-hub untouched", 1569528390547935239 not in ids and 1569528390547935239 in m.UNTOUCHED_IDS)
-        check("PLAN refuses other guilds (guild id)", m.PLAN["guild_id"] == 1355251705649958922)
-        check("5 categories / 27 channels", (len(m.PLAN["categories"]), len(m.PLAN["channels"])) == (5, 27),
-              f"{len(m.PLAN['categories'])}/{len(m.PLAN['channels'])}")
-        check("no new channels (rename-only)", not any(isinstance(k, str) for k in m.PLAN["channels"]))
-        names_all = [str(c.get("name", "")) for c in m.PLAN["channels"].values()] + \
-                    [str(n if isinstance(n, str) else n.get("name", "")) for n in m.PLAN["categories"].values()]
-        check("no archive category/channel", not any("archive" in n.lower() for n in names_all))
-        check("deletions only for 2 channels + 2 categories",
-              set(m.PLAN["delete_channels"]) == {1409973661422583849, 1355258423003844658}
-              and set(m.PLAN["delete_categories"]) == {1355256745450274938, 1355258297300549753},
-              f"{m.PLAN['delete_channels']} {m.PLAN['delete_categories']}")
-        cats, chans = m.ordered_layout()
-        check("layout order starts with START HERE / github voice",
-              cats[0] == 1355251706316722286 and chans[0] == 1363618691127840899)
-        check("owner IDs parse", m._owner_ids() == {1, 2, 3})
-        check("data dir is bots/moderation/data", m.DATA_DIR == ROOT / "bots" / "moderation" / "data")
-        names = sorted(c.qualified_name for c in bot.tree.walk_commands())
-        check("migration subcommands",
-              {"migration status", "migration toggle", "migration preview", "migration apply",
-               "migration rollback"} <= set(names), ", ".join(names))
-    finally:
-        for name in list(bot.extensions):
-            await bot.unload_extension(name)
-        await bot.close()
-
-
 async def main():
     tmp = tempfile.mkdtemp(prefix="metis-selftest-")
     cwd = os.getcwd()
     try:
         await test_community(tmp)
-        await test_moderation(tmp)
     finally:
         os.chdir(cwd)
         shutil.rmtree(tmp, ignore_errors=True)

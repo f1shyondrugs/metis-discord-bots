@@ -13,7 +13,7 @@ Invite tracking, Computer-Use styled welcome & boost cards, economy, leveling, m
 
 </div>
 
-Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and extended with invite tracking, new card rendering and a one-off server migration tool.
+Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and extended with invite tracking, new card rendering.
 
 | Bot | Folder | systemd unit |
 | --- | --- | --- |
@@ -40,7 +40,6 @@ Adapted from the open-source **Pointer** Discord bots, rebranded for Metis and e
 
 - **Moderation** – ban/unban, kick, mute/unmute (timed), warn/warnings, clear, lock/unlock, say, modprofile, mod-log embeds
 - **Tickets** – button-based ticket panel with transcripts to a log channel
-- **TEMPORARY · `/migration`** – one-shot rename-only Pointer → Metis server restructure (see [Server migration](#server-migration-temporary))
 
 ---
 
@@ -78,7 +77,6 @@ sudo systemctl restart metis-community-bot metis-moderation-bot
 2. Invite with `bot` + `applications.commands` scopes.
 3. Permissions:
    - **Manage Server** – invite tracking (reading invite uses)
-   - **Manage Channels** + **Manage Roles** – `/migration` (moderation bot)
    - Moderation bot also needs Ban/Kick/Moderate Members/Manage Messages for its commands.
 
 ### Operating
@@ -123,26 +121,8 @@ sudo /opt/metis-discord-bots/scripts/update.sh    # git pull, pip install, fix o
 | `TICKET_CHANNEL_ID` | | Channel with the ticket panel |
 | `TICKET_CATEGORY_ID` | | Category for new tickets |
 | `TICKET_LOG_CHANNEL_ID` | | Ticket transcripts |
-| `MIGRATION_ENABLED` | | `true` loads the temporary `/migration` cog (default `false`) |
-| `MIGRATION_OWNER_IDS` | | Comma-separated user IDs allowed to run `/migration` (server owner always can) |
 
 ---
-
-## Server migration (temporary)
-
-`cogs/migration.py` restructures the Metis server once. It is **rename-only with no archive**: every existing channel keeps its messages and is renamed, re-topiced and moved into one of five categories (START HERE, METIS, COMMUNITY, OPEN TICKETS, STAFF). The server is renamed "Metis". It only runs in guild 1355251705649958922 for the server owner or `MIGRATION_OWNER_IDS`; the server-hub guild is never touched.
-
-Only two leftover channels (forum `my-work`, announcement `events`) and two old categories (Support & Coding, Events & Engagement) are deleted, and only if they are completely empty (checked fresh via the API right before deleting). A channel with content is kept and moved to the end of COMMUNITY.
-
-1. Set `MIGRATION_ENABLED=true` in `bots/moderation/.env`, restart the moderation bot.
-2. `/migration status` – current state and last run.
-3. `/migration preview` – dry run, attaches the full change list (old → new name, category, topic).
-4. `/migration toggle` – arm apply/rollback.
-5. `/migration apply confirm:METIS` – snapshots the server, then applies (auto-disarms after a clean run).
-
-`/migration rollback confirm:ROLLBACK` (armed) restores names, topics, parents, positions, permission overwrites and the server name from the snapshot, and recreates deleted channels and categories.
-
-**Remove it afterwards:** set `MIGRATION_ENABLED=false` and `sudo systemctl restart metis-moderation-bot` – the cog and its commands are gone.
 
 ## License
 
