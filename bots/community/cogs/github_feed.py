@@ -3,9 +3,10 @@
 A plain poller using the public GitHub API (conditional requests, so 304 answers are
 free). Nothing is installed on GitHub and no webhook secret exists anywhere.
 Env (all optional; the cog stays idle unless repo and channel are set):
-  GITHUB_REPO              owner/name, e.g. org/project
-  GITHUB_BRANCH            branch to watch (default master)
-  GITHUB_FEED_CHANNEL_ID   channel for the posts
+  GITHUB_REPOS             comma-separated owner/name[@branch]; without @branch the repo's
+                           default branch is watched (GITHUB_REPO is accepted as an alias)
+  GITHUB_FEED_CHANNEL_ID   channel for the posts (needed unless a webhook is set)
+  GITHUB_FEED_WEBHOOK_URL  optional Discord webhook; posts then use the webhook instead of the bot
   GITHUB_POLL_SECONDS      poll interval (default 120, minimum 30)
   GITHUB_TOKEN             optional token for a higher rate limit / private repos
 """
@@ -38,19 +39,29 @@ def _int_env(name: str) -> Optional[int]:
 class GithubFeed(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self.repo = (os.getenv("GITHUB_REPO") or "").strip()
-        self.branch = (os.getenv("GITHUB_BRANCH") or "master").strip()
+        raw = os.getenv("GITHUB_REPOS") or os.getenv("GITHUB_REPO") or ""
+        self.repos: list[tuple[str, Optional[str]]] = []
+        for item in raw.replace(";", ",").split(","):
+            item = item.strip()
+            if "/" in item:
+                name, _, branch = item.partition("@")
+                self.repos.append((name.strip(), branch.strip() or None))
+        self.webhook_url = (os.getenv("GITHUB_FEED_WEBHOOK_URL") or "").strip()
         self.channel_id = _int_env("GITHUB_FEED_CHANNEL_ID")
         self.token = (os.getenv("GITHUB_TOKEN") or "").strip()
         self.interval = max(30, _int_env("GITHUB_POLL_SECONDS") or 120)
         self.state = self._load()
+        if "last_sha" in self.state and self.repos:  # old single-repo format
+            first = self.repos[0][0]
+            self.state = {first: {"sha": self.state.get("last_sha"), "release": self.state.get("last_release_id")}}
+        self.branches: dict[str, str] = {}
         self.etags: dict[str, str] = {}
         self.session: Optional[aiohttp.ClientSession] = None
-        self.enabled = bool(self.repo and self.channel_id)
+        self.enabled = bool(self.repos and (self.channel_id or self.webhook_url))
         if self.enabled:
             self.poll.change_interval(seconds=self.interval)
         else:
-            logger.info("GitHub feed disabled (set GITHUB_REPO and GITHUB_FEED_CHANNEL_ID)")
+            logger.info("GitHub feed disabled (set GITHUB_REPOS and GITHUB_FEED_CHANNEL_ID or GITHUB_FEED_WEBHOOK_URL)")
 
     # ---------------------------------------------------------------- state
     def _load(self) -> dict:
@@ -98,27 +109,47 @@ class GithubFeed(commands.Cog):
     # -------------------------------------------------------------- polling
     @tasks.loop(seconds=120)
     async def poll(self):
-        try:
-            channel = self.bot.get_channel(self.channel_id)
-            if channel is None:
-                return
-            await self._commits(channel)
-            await self._releases(channel)
-        except Exception:
-            logger.exception("GitHub feed poll failed")
+        for repo, branch in self.repos:
+            try:
+                st = self.state.setdefault(repo, {})
+                branch = branch or await self._default_branch(repo)
+                if not branch:
+                    continue
+                await self._commits(repo, branch, st)
+                await self._releases(repo, st)
+            except Exception:
+                logger.exception("GitHub feed poll failed for %s", repo)
 
     @poll.before_loop
     async def _before(self):
         await self.bot.wait_until_ready()
 
-    async def _commits(self, channel):
-        data = await self._get(f"/repos/{self.repo}/commits?sha={self.branch}&per_page=10")
+    async def _default_branch(self, repo: str) -> Optional[str]:
+        if repo not in self.branches:
+            async with self.session.get(f"{API}/repos/{repo}") as r:
+                if r.status != 200:
+                    logger.warning("GitHub repo %s -> HTTP %s", repo, r.status)
+                    return None
+                self.branches[repo] = (await r.json())["default_branch"]
+        return self.branches[repo]
+
+    async def _post(self, embed: discord.Embed):
+        if self.webhook_url:
+            hook = discord.Webhook.from_url(self.webhook_url, session=self.session)
+            await hook.send(embed=embed, username="Metis")
+            return
+        channel = self.bot.get_channel(self.channel_id)
+        if channel is not None:
+            await channel.send(embed=embed)
+
+    async def _commits(self, repo, branch, st):
+        data = await self._get(f"/repos/{repo}/commits?sha={branch}&per_page=10")
         if not data:
             return
-        last = self.state.get("last_sha")
+        last = st.get("sha")
         shas = [c["sha"] for c in data]
         if last is None:  # first run: remember the head, do not flood the channel
-            self.state["last_sha"] = shas[0]
+            st["sha"] = shas[0]
             self._save()
             return
         if last == shas[0]:
@@ -129,34 +160,34 @@ class GithubFeed(commands.Cog):
         for c in new:
             msg = (c["commit"]["message"].splitlines() or [""])[0][:90]
             who = (c.get("author") or {}).get("login") or c["commit"]["author"]["name"]
-            lines.append(f"[`{c['sha'][:7]}`]({c['html_url']}) {msg} · {who}")
-        title = f"{len(new)} new commit{'s' if len(new) != 1 else ''} on {self.branch}"
+            lines.append(f"[`{c['sha'][:7]}`]({c['html_url']}) {msg} \u00b7 {who}")
+        title = f"{len(new)} new commit{'s' if len(new) != 1 else ''} on {branch}"
         embed = discord.Embed(title=title, description="\n".join(lines)[:4000], color=GREY,
-                              url=f"https://github.com/{self.repo}/commits/{self.branch}")
-        embed.set_footer(text=self.repo)
-        await channel.send(embed=embed)
-        self.state["last_sha"] = shas[0]
+                              url=f"https://github.com/{repo}/commits/{branch}")
+        embed.set_footer(text=repo)
+        await self._post(embed)
+        st["sha"] = shas[0]
         self._save()
 
-    async def _releases(self, channel):
-        data = await self._get(f"/repos/{self.repo}/releases?per_page=5")
+    async def _releases(self, repo, st):
+        data = await self._get(f"/repos/{repo}/releases?per_page=5")
         if data is None:
             return
         published = [r for r in data if not r.get("draft")]
-        last_id = self.state.get("last_release_id")
+        last_id = st.get("release")
         if last_id is None:
-            self.state["last_release_id"] = max((r["id"] for r in published), default=0)
+            st["release"] = max((r["id"] for r in published), default=0)
             self._save()
             return
         for r in sorted((r for r in published if r["id"] > last_id), key=lambda r: r["id"]):
             body = (r.get("body") or "").strip()
             embed = discord.Embed(
                 title=f"Release {r.get('name') or r['tag_name']}" + (" (pre-release)" if r.get("prerelease") else ""),
-                description=(body[:1500] + ("…" if len(body) > 1500 else "")) or None,
+                description=(body[:1500] + ("\u2026" if len(body) > 1500 else "")) or None,
                 url=r["html_url"], color=GREY)
-            embed.set_footer(text=f"{self.repo} · {r['tag_name']}")
-            await channel.send(embed=embed)
-            self.state["last_release_id"] = r["id"]
+            embed.set_footer(text=f"{repo} \u00b7 {r['tag_name']}")
+            await self._post(embed)
+            st["release"] = r["id"]
             self._save()
 
 
